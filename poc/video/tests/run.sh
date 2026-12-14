@@ -9,3 +9,8 @@ cc -std=c11 -Wall -Wextra -Werror sampling.c -o "$work/sampling"
 read -r off minor page follow < "$work/flags"
 javac --release 8 -d "$work" ../Refresh.java RefreshTest.java
 java -ea -cp "$work" local.notep.video.RefreshTest "$off" "$minor" "$page" "$follow"
+
+cc -std=c11 -Wall -Wextra -Werror touch.c -o "$work/touch"
+javac --release 8 -d "$work" ../Touch.java ../Output.java ../Wire.java TouchTest.java
+java -ea -cp "$work" local.notep.video.TouchTest > "$work/session"
+"$work/touch" < "$work/session"

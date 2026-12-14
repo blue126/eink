@@ -1,3 +1,4 @@
+#import <ApplicationServices/ApplicationServices.h>
 #import <AppKit/AppKit.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import "desktop.h"
@@ -158,7 +159,7 @@ void startDesktop(void) {
 
 CVPixelBufferRef copyDesktopFrame(CVPixelBufferRef previous, enum Change *change) {
     pump(.001);
-    requireDesktop(!failed && independent(),@"Secondary display lost");
+    requireDesktop(!failed && independent() && CGDisplayBounds(display.displayID).size.width==702 && CGDisplayBounds(display.displayID).size.height==936,@"Secondary display lost");
     __block CVPixelBufferRef copy;
     dispatch_sync(frames,^{ copy=CVPixelBufferRetain(latest); });
     *change=MINOR;
@@ -186,4 +187,174 @@ void stopDesktop(void) {
     // WindowServer can keep this process-owned screen online until process exit.
     [(NSObject *)display release];
     display=nil;
+}
+
+// Keep the original AX window throughout each gesture. Two windows of the same
+// reader on different displays must never be interchangeable.
+static AXUIElementRef targetWindow;
+static pid_t owner;
+static GestureState gestureState;
+static CGPoint startPoint,lastDrag;
+static bool pressed, scrolling, reporting, refused;
+void enableControlReporting(void) { reporting=true; }
+static void targetStatus(bool ok) {
+    if(refused==!ok) return;
+    refused=!ok;
+    if(reporting) puts(ok ? "TARGET_OK" : "TARGET_LOST");
+    else if(!ok) fprintf(stderr,"Cannot confirm NoteP window. Focus the document and try again.\n");
+}
+static CGRect initialBounds;
+
+bool canControl(void) {
+    return AXIsProcessTrusted() && CGPreflightPostEventAccess();
+}
+static BOOL validDisplay(void) {
+    if(!display || failed || !independent()) return NO;
+    CGRect b=CGDisplayBounds(display.displayID);
+    return b.size.width==702 && b.size.height==936;
+}
+static AXUIElementRef windowAt(CGPoint point) {
+    AXUIElementRef system=AXUIElementCreateSystemWide(), item=NULL, window=NULL;
+    AXUIElementSetMessagingTimeout(system,.15);
+    AXUIElementCopyElementAtPosition(system,point.x,point.y,&item);
+    CFRelease(system);
+    if(item) {
+        AXUIElementSetMessagingTimeout(item,.15);
+        AXUIElementCopyAttributeValue(item,kAXWindowAttribute,(CFTypeRef *)&window);
+        // An accessible hit can be the window itself, with no parent window.
+        if(!window) {
+            CFTypeRef role=NULL;
+            AXUIElementCopyAttributeValue(item,kAXRoleAttribute,&role);
+            if(role && CFEqual(role,kAXWindowRole)) window=(AXUIElementRef)CFRetain(item);
+            if(role) CFRelease(role);
+        }
+        CFRelease(item);
+    }
+    return window;
+}
+static BOOL sameHit(CGPoint point) {
+    if(!targetWindow || owner<=0) return NO;
+    AXUIElementRef current=windowAt(point);
+    BOOL ok=current && CFEqual(current,targetWindow);
+    if(current) CFRelease(current);
+    return ok;
+}
+static BOOL confirmedWindow(bool startHit,bool endHit,bool needsFocus) {
+    if(!startHit || !endHit || !needsFocus) return targetMatches(startHit,endHit,needsFocus,false,false);
+    if(!targetWindow || owner<=0) return NO;
+    AXUIElementRef app=AXUIElementCreateApplication(owner), window=NULL;
+    AXUIElementSetMessagingTimeout(app,.15);
+    AXUIElementCopyAttributeValue(app,kAXFocusedWindowAttribute,(CFTypeRef *)&window);
+    BOOL ok=targetMatches(startHit,endHit,needsFocus,window && CFEqual(window,targetWindow),
+        [NSWorkspace sharedWorkspace].frontmostApplication.processIdentifier==owner);
+    if(window) CFRelease(window);
+    CFRelease(app);
+    return ok;
+}
+static BOOL safePoint(CGPoint p) {
+    return validDisplay() && CGRectEqualToRect(initialBounds,CGDisplayBounds(display.displayID)) &&
+           CGRectContainsPoint(initialBounds,p) && canControl();
+}
+static bool mouse(CGEventType type,CGPoint p) {
+    CGEventRef event=CGEventCreateMouseEvent(NULL,type,p,kCGMouseButtonLeft);
+    if(!event) return false;
+    CGEventSetFlags(event,0);
+    CGEventSetIntegerValueField(event,kCGMouseEventClickState,1);
+    if(safePoint(p)) CGEventPost(kCGHIDEventTap,event);
+    else if(type==kCGEventLeftMouseUp && owner>0) CGEventPostToPid(owner,event);
+    else { CFRelease(event); return false; }
+    CFRelease(event);
+    lastDrag=p;
+    pressed=type!=kCGEventLeftMouseUp;
+    if(reporting) {
+        if(pressed) printf("HELD %d %.0f %.0f\n",owner,p.x,p.y);
+        else puts("RELEASED");
+    }
+    return true;
+}
+static void scrollAtTarget(int delta, int phase) {
+    if(!safePoint(startPoint) || (!delta && !sameHit(startPoint))) return;
+    CGEventRef wheel=CGEventCreateScrollWheelEvent(NULL,kCGScrollEventUnitPixel,1,delta);
+    if(!wheel) return;
+    CGEventSetFlags(wheel,0);
+    CGEventSetLocation(wheel,startPoint);
+    CGEventSetIntegerValueField(wheel,kCGScrollWheelEventIsContinuous,1);
+    CGEventSetIntegerValueField(wheel,kCGScrollWheelEventPointDeltaAxis1,delta);
+    CGEventSetIntegerValueField(wheel,kCGScrollWheelEventScrollPhase,phase);
+    if(safePoint(startPoint)) CGEventPost(kCGHIDEventTap,wheel);
+    CFRelease(wheel);
+}
+void cancelControl(void) {
+    if(scrolling) scrollAtTarget(0,kCGScrollPhaseEnded);
+    scrolling=false;
+    if(pressed) mouse(kCGEventLeftMouseUp,lastDrag);
+    pressed=false;
+    gestureState.state=REST;
+    if(targetWindow) CFRelease(targetWindow);
+    targetWindow=NULL;
+    owner=0;
+}
+void checkControl(double now) {
+    if(!gestureState.state) return;
+    if(now-gestureState.seen>1.5 || !safePoint(startPoint)) cancelControl();
+    else if(pressed && !confirmedWindow(true,true,true)) { targetStatus(false); cancelControl(); }
+}
+void control(Input input,double now) {
+    checkControl(now);
+    if(!validDisplay() || !canControl()) { cancelControl(); return; }
+    CGRect b=CGDisplayBounds(display.displayID);
+    TouchPoint screen=mapped(input.p,b.origin.x,b.origin.y);
+    CGPoint p=CGPointMake(screen.x,screen.y);
+    int delta;
+    enum Effect effect=gesture(&gestureState,input.action,input.p,input.ms,now,&delta);
+    switch(effect) {
+        case BEGIN:
+            initialBounds=b;
+            startPoint=p;
+            targetWindow=windowAt(p);
+            if(targetWindow) AXUIElementGetPid(targetWindow,&owner);
+            if(!targetWindow || owner<=0) { targetStatus(false); cancelControl(); return; }
+            break;
+        case CLICK:
+            if(!confirmedWindow(targetWindow!=NULL,sameHit(p),false)) { targetStatus(false); break; }
+            if(mouse(kCGEventLeftMouseDown,p)) {
+                mouse(kCGEventLeftMouseUp,p);
+                targetStatus(true);
+            }
+            break;
+        case PAGE: {
+            if(!confirmedWindow(sameHit(startPoint),sameHit(p),true) || !safePoint(p)) {
+                targetStatus(false); break;
+            }
+            targetStatus(true);
+            CGKeyCode key=delta>0 ? 121 : 116; // Page Down / Page Up
+            CGEventRef down=CGEventCreateKeyboardEvent(NULL,key,true);
+            CGEventRef up=CGEventCreateKeyboardEvent(NULL,key,false);
+            if(down && up) {
+                CGEventSetFlags(down,0); CGEventSetFlags(up,0);
+                CGEventPostToPid(owner,down);
+                CGEventPostToPid(owner,up);
+            }
+            if(down) CFRelease(down);
+            if(up) CFRelease(up);
+            break;
+        }
+        case WHEEL:
+            if(!sameHit(startPoint) || !safePoint(startPoint)) { targetStatus(false); cancelControl(); return; }
+            targetStatus(true);
+            scrollAtTarget(delta,scrolling ? kCGScrollPhaseChanged : kCGScrollPhaseBegan);
+            scrolling=true;
+            break;
+        case GRAB:
+            if(!confirmedWindow(sameHit(startPoint),true,true) || !mouse(kCGEventLeftMouseDown,startPoint)) {
+                targetStatus(false); cancelControl(); return;
+            }
+            targetStatus(true);
+            // fall through
+        case DRAG:
+            if(!pressed || !mouse(kCGEventLeftMouseDragged,p)) { cancelControl(); return; }
+            break;
+        default: break;
+    }
+    if(!gestureState.state) cancelControl();
 }

@@ -18,8 +18,44 @@ public class Main extends Activity implements SurfaceHolder.Callback {
     TextView status;
     Surface surface;
     volatile ParcelFileDescriptor current;
-    Refresh refresh;
-    boolean asked;
+    final Handler handler=new Handler(Looper.getMainLooper());
+    volatile Refresh refresh;
+    Output output;
+    Touch touch;
+    boolean asked, resumed;
+    int retryDelay=500;
+    final Runnable retryOpen=() -> probe(false);
+    final Runnable keepAlive=new Runnable() {
+        public void run() {
+            if(touch==null || !touch.active()) return;
+            touch.hold(SystemClock.uptimeMillis());
+            handler.postDelayed(this,350);
+        }
+    };
+    void cancelTouch() {
+        handler.removeCallbacks(keepAlive);
+        if(touch!=null) touch.cancel();
+    }
+    boolean onTouch(View v,MotionEvent e) {
+        if(touch==null || !hasWindowFocus()) { cancelTouch(); return false; }
+        int action;
+        switch(e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN: action=Touch.DOWN; break;
+            case MotionEvent.ACTION_UP: action=Touch.UP; break;
+            case MotionEvent.ACTION_MOVE: action=Touch.MOVE; break;
+            default: cancelTouch(); return true;
+        }
+        if(action==Touch.DOWN) cancelTouch();
+        touch.event(action,e.getPointerCount(),e.getX(),e.getY(),v.getWidth(),v.getHeight(),e.getEventTime());
+        if(action==Touch.DOWN && touch.active()) handler.postDelayed(keepAlive,350);
+        return true;
+    }
+    public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if(!focused) cancelTouch();
+    }
+    protected void onResume() { super.onResume(); resumed=true; probe(false); }
+    protected void onPause() { resumed=false; cancelTouch(); super.onPause(); }
 
     final BroadcastReceiver receiver = new BroadcastReceiver() {
         public void onReceive(Context c, Intent i) {
@@ -27,7 +63,8 @@ public class Main extends Activity implements SurfaceHolder.Callback {
                 asked = false;
                 close();
                 show("USB 已断开");
-            } else probe(false);
+            } else if(i.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED,false)) probe(false);
+            else show("USB 授权被拒绝");
         }
     };
 
@@ -38,6 +75,7 @@ public class Main extends Activity implements SurfaceHolder.Callback {
         manager = (UsbManager)getSystemService(USB_SERVICE);
         FrameLayout root = new FrameLayout(this);
         view = new SurfaceView(this);
+        view.setOnTouchListener(this::onTouch);
         root.addView(view, new FrameLayout.LayoutParams(3,4,Gravity.CENTER));
         root.addOnLayoutChangeListener((v,l,t,r,bottom,ol,ot,or,ob) -> {
             int unit = Math.min((r-l)/3,(bottom-t)/4);
@@ -62,31 +100,49 @@ public class Main extends Activity implements SurfaceHolder.Callback {
     }
 
     public void surfaceCreated(SurfaceHolder h) { surface=h.getSurface(); probe(false); }
-    public void surfaceChanged(SurfaceHolder h,int f,int w,int height) {}
+    public void surfaceChanged(SurfaceHolder h,int f,int w,int height) { cancelTouch(); }
     public void surfaceDestroyed(SurfaceHolder h) { surface=null; close(); }
     protected void onNewIntent(Intent i) { super.onNewIntent(i); probe(false); }
-    protected void onDestroy() { unregisterReceiver(receiver); close(); super.onDestroy(); }
+    protected void onDestroy() { unregisterReceiver(receiver); close(); handler.removeCallbacksAndMessages(null); super.onDestroy(); }
 
     void show(String s) {
         Log.i(TAG,s);
-        status.setText(s+"\n\n轻点重新连接");
+        status.setText(s+"\n\n轻点重试 USB 授权");
         status.setVisibility(View.VISIBLE);
     }
-    void close() {
+    synchronized void close() {
+        handler.removeCallbacks(retryOpen);
+        cancelTouch();
+        touch=null;
         ParcelFileDescriptor fd=current;
         current=null;
         if(refresh!=null) refresh.close();
         refresh=null;
-        if (fd!=null) try { fd.close(); } catch(IOException ignored) {}
+        if(output!=null) output.stopWriting();
+        output=null;
+        if(fd!=null) try { fd.close(); } catch(IOException ignored) {}
+    }
+    void reopen(String reason) {
+        show(reason+"，稍后自动重试");
+        handler.removeCallbacks(retryOpen);
+        handler.postDelayed(retryOpen,retryDelay);
+        retryDelay=Math.min(8000,retryDelay*2);
     }
     void probe(boolean retry) {
-        if (surface==null || current!=null) return;
+        if (!resumed || surface==null || current!=null) return;
+        try { open(retry); }
+        catch(IllegalArgumentException | IllegalStateException | SecurityException e) {
+            reopen("USB 配件已变化，请检查连接和授权");
+        }
+    }
+    void open(boolean retry) {
         UsbAccessory[] list=manager.getAccessoryList();
         if (list==null || list.length==0) { show("等待 Mac 启动 USB 视频"); return; }
+        if(list.length!=1) { show("请只连接一个 Mac 配件"); return; }
         UsbAccessory a=list[0];
-        // The M0 session can still be active after the round-trip test.
         if (!"NoteP Lab".equals(a.getManufacturer()) ||
-            !("NoteP Video".equals(a.getModel()) || "AOA Check".equals(a.getModel()))) {
+            !"NoteP Video".equals(a.getModel()) || !"1.0".equals(a.getVersion()) ||
+            !"NoteP-Video".equals(a.getSerial())) {
             show("配件不匹配"); return;
         }
         if (!manager.hasPermission(a)) {
@@ -99,89 +155,110 @@ public class Main extends Activity implements SurfaceHolder.Callback {
             return;
         }
         ParcelFileDescriptor fd=manager.openAccessory(a);
-        if (fd==null) { show("无法打开 USB 接口"); return; }
+        if (fd==null) { reopen("无法打开 USB 接口"); return; }
         current=fd;
         Surface target=surface;
-        Handler handler=new Handler(Looper.getMainLooper());
-        Refresh session=new Refresh(new Refresh.Ui() {
-            public long now() { return SystemClock.uptimeMillis(); }
-            public void schedule(Runnable task,long delay) { handler.postDelayed(task,delay); }
-            public void cancel(Runnable task) { handler.removeCallbacks(task); }
-            public int width() { return view.getWidth(); }
-            public int height() { return view.getHeight(); }
-            public boolean valid() {
-                return current==fd && surface==target && target.isValid() && view.isAttachedToWindow();
-            }
-            public void log(String message) { Log.i(TAG,message); }
-        },view,View.class,"android.onyx.ViewUpdateHelper");
-        refresh=session;
-        show("已连接，等待视频");
+        Output out=new Output(new FileOutputStream(fd.getFileDescriptor()),
+            error -> finishSession(fd,"USB 写入中断 "+error));
+        output=out;
+        out.start();
+        show("已授权，等待 Mac 连接");
         new Thread(() -> {
             try {
-                int frames=stream(fd,target,session);
-                finishSession(fd,"已解码 "+frames+" 帧");
+                stream(fd,target,out);
             } catch(Exception e) {
-                session.close();
-                Log.e(TAG,"stream",e);
-                finishSession(fd,"视频中断 "+e);
+                if(current==fd) {
+                    Log.e(TAG,"stream",e);
+                    finishSession(fd,"视频中断 "+e);
+                }
+            } finally {
+                out.stopWriting();
             }
         }).start();
     }
     void finishSession(ParcelFileDescriptor fd,String s) {
-        runOnUiThread(() -> { if(current==fd) { close(); show(s); } });
+        handler.post(() -> { if(current==fd) { close(); reopen(s); } });
     }
     static void require(boolean ok) throws IOException {
-        if (!ok) throw new IOException("invalid video stream");
+        if(!ok) throw new IOException("invalid video stream");
     }
 
-    int stream(ParcelFileDescriptor fd,Surface target,Refresh session) throws Exception {
-        // Always read a full accessory transfer before parsing variable-length messages.
-        DataInputStream in=new DataInputStream(new BufferedInputStream(
-            new FileInputStream(fd.getFileDescriptor()) {
-                // Android 6 accessory descriptors reject FIONREAD.
-                public int available() { return 0; }
-            },16384));
-        FileOutputStream out=new FileOutputStream(fd.getFileDescriptor());
-        out.write(ByteBuffer.allocate(50).put((byte)90).put((byte)11).putInt(44)
-            .putInt(1404).putInt(1872).putInt(getResources().getDisplayMetrics().densityDpi)
-            .putInt(0).putInt(1404).putInt(1872).putInt(20).array());
-        require(in.readUnsignedShort()==0x5a01 && in.readInt()==12);
-        int width=in.readInt(), height=in.readInt();
-        require((width==768 || width==960 || width==1404) &&
-                height==width*4/3 && in.readInt()==0);
+    void stream(ParcelFileDescriptor fd,Surface target,Output out) throws Exception {
+        Wire wire=new Wire(new FileInputStream(fd.getFileDescriptor()));
+        int pending=0;
+        while(current==fd) {
+            wire.negotiate(out,getResources().getDisplayMetrics().densityDpi,pending);
+            pending=0;
+            Refresh session=new Refresh(new Refresh.Ui() {
+                public long now() { return SystemClock.uptimeMillis(); }
+                public void schedule(Runnable task,long delay) { handler.postDelayed(task,delay); }
+                public void cancel(Runnable task) { handler.removeCallbacks(task); }
+                public int width() { return view.getWidth(); }
+                public int height() { return view.getHeight(); }
+                public boolean valid() {
+                    return current==fd && surface==target && target.isValid() && view.isAttachedToWindow();
+                }
+                public void log(String message) { Log.i(TAG,message); }
+            },view,View.class,"android.onyx.ViewUpdateHelper");
+            synchronized(this) {
+                if(current!=fd) { session.close(); return; }
+                refresh=session;
+            }
+            try { decode(fd,target,out,wire,session); }
+            catch(Wire.Restart restart) { pending=restart.epoch; }
+        }
+    }
+
+    void decode(ParcelFileDescriptor fd,Surface target,Output out,Wire wire,Refresh session) throws Exception {
+        DataInputStream in=wire.data;
+        int epoch=wire.epoch, width=wire.width, height=wire.height;
+        boolean enableTouch=wire.touch;
         MediaCodec codec=MediaCodec.createDecoderByType("video/avc");
         Log.i(TAG,"decoder="+codec.getName());
         Thread drain=new Thread(() -> {
             try {
+                boolean visible=false;
                 MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();
-                ByteBuffer ack=ByteBuffer.allocate(10);
-                ack.put((byte)90).put((byte)12).putInt(4);
-                while(current==fd && !Thread.currentThread().isInterrupted()) {
+                while(current==fd && refresh==session && !Thread.currentThread().isInterrupted()) {
                     int index=codec.dequeueOutputBuffer(info,20000);
                     if(index==MediaCodec.INFO_OUTPUT_FORMAT_CHANGED)
                         Log.i(TAG,"output="+codec.getOutputFormat());
                     if(index<0) continue;
                     int id=(int)(info.presentationTimeUs/100000);
+                    if(refresh!=session) { codec.releaseOutputBuffer(index,false); break; }
                     codec.releaseOutputBuffer(index,true);
                     session.submitted(id);
-                    ack.putInt(6,id);
-                    out.write(ack.array());
+                    out.ack(epoch,id);
+                    if(!visible) {
+                        visible=true;
+                        runOnUiThread(() -> {
+                            if(current!=fd || refresh!=session) return;
+                            retryDelay=500;
+                            status.setVisibility(View.GONE);
+                            cancelTouch();
+                            touch=enableTouch ? new Touch((a,x,y,t) -> {
+                                if(refresh==session) out.touch(epoch,a,x,y,t);
+                            }) : null;
+                        });
+                    }
                     if(id==1 || id%100==0) Log.i(TAG,"render submitted="+id);
                 }
             } catch(Exception e) {
                 session.close();
-                Log.e(TAG,"decoder",e); finishSession(fd,"解码中断 "+e);
+                handler.post(() -> {
+                    if(current==fd && refresh==session) { close(); reopen("解码中断 "+e); }
+                });
             }
         });
         try {
             byte[] data=new byte[1024*1024];
-            int last=0, count=0;
+            int last=0;
             boolean started=false, needKey=true;
             while(current==fd) {
-                require(in.readUnsignedByte()==90);
-                int type=in.readUnsignedByte(), n=in.readInt();
-                if(type==32 && n==0) return count;
-                if(type==0 && n==0) continue;
+                int type=wire.header();
+                if(type==32) return;
+                int n=in.readInt();
+                if(type==0 && n==0) { out.alive(epoch); continue; }
                 if(type==2) {
                     require(n>0 && n<=4096);
                     in.readFully(data,0,n);
@@ -213,12 +290,21 @@ public class Main extends Activity implements SurfaceHolder.Callback {
                 require(n<=input.remaining());
                 input.put(data,0,n);
                 codec.queueInputBuffer(index,0,n,id*100000L,key?MediaCodec.BUFFER_FLAG_KEY_FRAME:0);
-                count++;
-                if(count==1) runOnUiThread(() -> { if(current==fd) status.setVisibility(View.GONE); });
             }
             throw new EOFException();
         } finally {
+            synchronized(this) {
+                if(refresh==session) refresh=null;
+            }
+            out.end(epoch);
             session.close();
+            runOnUiThread(() -> {
+                if(current==fd && refresh==null) {
+                    cancelTouch();
+                    touch=null;
+                    show("等待 Mac 重新连接");
+                }
+            });
             drain.interrupt();
             drain.join();
             codec.release();

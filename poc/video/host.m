@@ -5,6 +5,10 @@
 #include <unistd.h>
 #import "desktop.h"
 #include <arpa/inet.h>
+#include <CommonCrypto/CommonDigest.h>
+#include <signal.h>
+#include <fcntl.h>
+#include "daily.h"
 
 static libusb_device_handle *usb;
 static int inEP, outEP;
@@ -15,44 +19,126 @@ static void check(int rc, const char *what) {
 }
 static double now(void) { return clock_gettime_nsec_np(CLOCK_MONOTONIC)/1e9; }
 
-static bool connectDevice(bool accessory) {
+static bool daily,interactive,streaming,desktop;
+static uint32_t epoch,sequence;
+static double lastPeer;
+static volatile sig_atomic_t stopping;
+static void interrupted(int sig) { stopping=1; }
+static void checkStop(void) {
+    if(!stopping && (!daily || getppid()!=1)) return;
+    cancelControl();
+    if(streaming) {
+        uint8_t stop[]={90,32,0,0,0,0};
+        int n;
+        libusb_bulk_transfer(usb,outEP,stop,sizeof stop,&n,250);
+    }
+    exit(0);
+}
+static void deny(int code,const char *message) {
+    fprintf(stderr,"%s\n",message);
+    exit(code);
+}
+
+static void lockDesktop(void) {
+    char lock[PATH_MAX];
+    size_t len=confstr(_CS_DARWIN_USER_TEMP_DIR,lock,sizeof lock);
+    if(!len || len>=sizeof lock || strlcat(lock,"local.notep.desktop.lock",sizeof lock)>=sizeof lock ||
+       open(lock,O_CREAT|O_RDWR|O_NOFOLLOW|O_EXLOCK|O_NONBLOCK,0600)<0)
+        deny(BUSY,"Close other NoteP desktop sessions");
+}
+static void checkAccess(void) {
+    checkStop();
+    if(desktop && (!CGPreflightScreenCaptureAccess() || (interactive && !canControl())))
+        deny(ACCESS,"Screen recording or Accessibility permission revoked");
+}
+
+static bool connectDevice(Device *identity,bool *accessory) {
     libusb_device **list;
     ssize_t n=libusb_get_device_list(NULL,&list);
     if(n<0) check((int)n,"list devices");
+    libusb_device *match=NULL;
+    struct libusb_device_descriptor desc;
     for(int i=0;i<n;i++) {
         struct libusb_device_descriptor d;
+        bool mode;
         if(libusb_get_device_descriptor(list[i],&d)) continue;
-        if(accessory ? (d.idVendor!=0x18d1 || (d.idProduct!=0x2d00 && d.idProduct!=0x2d01))
-                     : (d.idVendor!=0x2207 || d.idProduct!=0x0011)) continue;
-        check(usb!=NULL,"multiple devices");
-        check(libusb_open(list[i],&usb),"open");
+        int selection=selectCandidate(match!=NULL,d.idVendor,d.idProduct,&mode);
+        if(!selection) continue;
+        if(selection==AMBIGUOUS_DEVICE) deny(AMBIGUOUS_DEVICE,"Multiple USB candidates. Connect only one NoteP.");
+        match=list[i];
+        desc=d;
+        *accessory=mode;
+    }
+    if(match) {
+        check(libusb_open(match,&usb),"open");
+        unsigned char product[128]={0}, serial[256]={0}, digest[CC_SHA256_DIGEST_LENGTH];
+        identity->bus=libusb_get_bus_number(match);
+        identity->count=libusb_get_port_numbers(match,identity->ports,sizeof identity->ports);
+        if(identity->count<=0 ||
+           libusb_get_string_descriptor_ascii(usb,desc.iProduct,product,sizeof product)<=0 ||
+           strcmp((char*)product,"NoteP") ||
+           libusb_get_string_descriptor_ascii(usb,desc.iSerialNumber,serial,sizeof serial)<=0)
+            deny(IDENTITY,"Cannot verify NoteP product, port or serial");
+        CC_SHA256(serial,(CC_LONG)strlen((char*)serial),digest);
+        for(int i=0;i<sizeof digest;i++) snprintf(identity->serial+i*2,3,"%02x",digest[i]);
     }
     libusb_free_device_list(list,1);
     return usb!=NULL;
 }
 static void setup(bool start) {
     check(libusb_init(NULL),"USB init");
-    if(start) {
-        check(!connectDevice(false),"find NoteP");
-        unsigned char product[128]={0}, version[2];
-        struct libusb_device_descriptor desc;
-        check(libusb_get_device_descriptor(libusb_get_device(usb),&desc),"descriptor");
-        check(libusb_get_string_descriptor_ascii(usb,desc.iProduct,product,sizeof product)<0 ||
-              strcmp((char*)product,"NoteP"),"product");
+    Device device={0};
+    bool accessory=false;
+    if(daily) puts("WAIT");
+    for(int i=0;!connectDevice(&device,&accessory);i++) {
+        if(!daily && (start || i>=99)) deny(RETRY,"Connect a NoteP first");
+        checkAccess();
+        usleep(daily ? 800000 : 200000);
+    }
+    checkAccess();
+    if(daily) {
+        if(!approved(getenv("NOTEP_DEVICE"),device.serial)) {
+            printf("PAIR %s\n",device.serial);
+            exit(TRUST);
+        }
+    } else {
+        check(start==accessory,"USB mode: start for MTP or listen for accessory");
+        if(interactive) {
+            id trust=[(id)CFPreferencesCopyAppValue(CFSTR("TrustedNoteP"),CFSTR("local.notep.desktop")) autorelease];
+            if(![trust isKindOfClass:NSString.class] || !approved([trust UTF8String],device.serial)) {
+                interactive=false;
+                puts("View only: first trust this device in the NoteP menu");
+            }
+        }
+    }
+    if(!accessory) {
+        checkAccess();
+        unsigned char version[2];
         check(libusb_control_transfer(usb,0xc0,51,0,0,version,2,2000)!=2 ||
               version[0]!=2 || version[1],"AOA version");
         const char *info[]={"NoteP Lab","NoteP Video","M1","1.0","","NoteP-Video"};
         for(int i=0;i<6;i++) if(*info[i]) {
+            checkAccess();
             int n=(int)strlen(info[i])+1;
             check(libusb_control_transfer(usb,0x40,52,0,i,(void*)info[i],n,2000)!=n,"AOA identity");
         }
+        checkAccess();
         check(libusb_control_transfer(usb,0x40,53,0,0,NULL,0,2000),"AOA start");
         libusb_close(usb); usb=NULL;
+        for(int i=0;i<100;i++) {
+            checkAccess();
+            usleep(200000);
+            Device next={0};
+            if(!connectDevice(&next,&accessory)) continue;
+            if(!sameUSB(&device,&next)) deny(IDENTITY,"USB identity changed during AOA switch");
+            if(accessory) break;
+            libusb_close(usb); usb=NULL;
+        }
+        check(!usb,"find accessory");
     }
-    for(int i=0;i<100 && !connectDevice(true);i++) usleep(200000);
-    check(!usb,"find accessory");
     struct libusb_config_descriptor *cfg;
     check(libusb_get_active_config_descriptor(libusb_get_device(usb),&cfg),"configuration");
+    check(!cfg->bNumInterfaces || !cfg->interface[0].num_altsetting,"missing interface");
     const struct libusb_interface_descriptor *d=cfg->interface[0].altsetting;
     check(d->bInterfaceNumber || d->bInterfaceClass!=255 || d->bInterfaceSubClass==0x42,"AOA interface");
     for(int i=0;i<d->bNumEndpoints;i++) {
@@ -65,19 +151,51 @@ static void setup(bool start) {
     check(!inEP || !outEP,"bulk endpoints");
     check(libusb_claim_interface(usb,0),"claim");
     puts("Waiting for NoteP Video permission");
-    uint8_t hello[64]; int n;
-    check(libusb_bulk_transfer(usb,inEP,hello,sizeof hello,&n,180000),"hello");
-    check(n!=50 || memcmp(hello,"\x5a\x0b\0\0\0\x2c",6),"unexpected hello");
+    do { epoch=arc4random(); } while(!epoch);
+    uint32_t nonce=htonl(epoch);
+    // A granted accessory can be waiting for SIZE or left in an old stream.
+    // Demand a fresh echoed challenge even if an old HELLO is queued.
+    uint8_t request[]={90,13,0,0,0,4,0,0,0,0};
+    memcpy(request+6,&nonce,4);
+    double deadline=now()+(daily ? 6 : 180);
+    int written=0;
+    while(now()<deadline) {
+        checkAccess();
+        int rc=libusb_bulk_transfer(usb,outEP,request,sizeof request,&written,1000);
+        if(rc==LIBUSB_ERROR_TIMEOUT && !written) continue;
+        check(rc || written!=sizeof request,"challenge");
+        break;
+    }
+    while(now()<deadline) {
+        checkAccess();
+        uint8_t hello[64]; int n;
+        int rc=libusb_bulk_transfer(usb,inEP,hello,sizeof hello,&n,500);
+        if(rc==LIBUSB_ERROR_TIMEOUT) continue;
+        check(rc,"hello");
+        Input unused;
+        if(parseReverse(hello,n,epoch,false,&unused)==READY) {
+            if(daily) printf("VERIFIED %s\n",device.serial);
+            return;
+        }
+    }
+    deny(TABLET,"Open updated NoteP Video and grant USB permission");
 }
+static bool receiveMessage(int timeout);
 static void message(uint8_t type, const void *data, uint32_t len) {
     uint8_t header[]={90,type,len>>24,len>>16,len>>8,len};
     NSMutableData *packet=[NSMutableData dataWithBytes:header length:6];
     if(len) [packet appendBytes:data length:len];
     // A short packet terminates each accessory read, including the final fragment.
+    double nextCheck=now()+.03;
     for(size_t pos=0;pos<packet.length;) {
-        int chunk=(int)MIN(16383,packet.length-pos), sent;
-        if(chunk%512==0) chunk--;
-        check(libusb_bulk_transfer(usb,outEP,(uint8_t*)packet.bytes+pos,chunk,&sent,3000),"send");
+        checkStop();
+        if(interactive && now()>=nextCheck) {
+            checkControl(now());
+            receiveMessage(1);
+            nextCheck=now()+.03;
+        }
+        int chunk=fragmentLength(packet.length-pos), sent;
+        check(libusb_bulk_transfer(usb,outEP,(uint8_t*)packet.bytes+pos,chunk,&sent,350),"send");
         check(sent!=chunk,"short write");
         pos+=sent;
     }
@@ -158,15 +276,31 @@ static void sendFrame(CMSampleBufferRef sample,int idNum,bool refresh,enum Chang
     else message(3,payload.bytes,(uint32_t)payload.length);
 }
 
-static int sent, acked, received;
+static int sent, transmitted, acked, received;
 static double times[8], totalMs, peakMs;
-static bool receiveAck(int timeout) {
-    uint8_t ack[64]; int n;
-    int rc=libusb_bulk_transfer(usb,inEP,ack,sizeof ack,&n,timeout);
+static bool receiveMessage(int timeout) {
+    uint8_t data[64]; int n;
+    int rc=libusb_bulk_transfer(usb,inEP,data,sizeof data,&n,timeout);
     if(rc==LIBUSB_ERROR_TIMEOUT) return false;
-    check(rc,"ACK"); check(n!=10 || memcmp(ack,"\x5a\x0c\0\0\0\4",6),"ACK format");
-    uint32_t idNum; memcpy(&idNum,ack+6,4); idNum=ntohl(idNum);
-    check(idNum<=acked || idNum>sent,"ACK sequence");
+    check(rc,"USB input");
+    checkStop();
+    Input input={0};
+    enum Reverse type=parseReverse(data,n,epoch,interactive,&input);
+    double arrival=now();
+    if(!acceptInput(type,input.sequence,interactive,acked,transmitted,sequence,arrival-lastPeer))
+        deny(RETRY,"Invalid sequence, stale or malformed USB input");
+    lastPeer=arrival;
+    switch(type) {
+        case ALIVE: return true;
+        case TOUCH:
+            sequence++;
+            control(input,lastPeer);
+            return true;
+        case ACK: break;
+        default: deny(RETRY,"Invalid response or stale USB session");
+    }
+    uint32_t idNum=input.sequence;
+    if(!acked && daily) puts("LIVE");
     acked=idNum; received++;
     double ms=(now()-times[acked%8])*1000;
     totalMs+=ms; peakMs=MAX(peakMs,ms);
@@ -175,26 +309,41 @@ static bool receiveAck(int timeout) {
 int main(int argc,char **argv) {
  @autoreleasepool {
     setbuf(stdout,NULL);
-    bool desktop=argc==4 && !strcmp(argv[3],"desktop");
+    signal(SIGPIPE,SIG_IGN);
+    daily=argc==2 && !strcmp(argv[1],"daily");
+    desktop=daily || (argc==4 && !strcmp(argv[3],"desktop"));
     if(argc==2 && !strcmp(argv[1],"probe")) {
+        lockDesktop();
         startDesktop();
         enum Change change;
         CVPixelBufferRelease(copyDesktopFrame(NULL,&change));
         stopDesktop();
         return 0;
     }
-    if((argc!=3 && argc!=4) || (strcmp(argv[1],"start") && strcmp(argv[1],"listen") && strcmp(argv[1],"file"))) {
+    if(!daily && ((argc!=3 && argc!=4) || (strcmp(argv[1],"start") && strcmp(argv[1],"listen") && strcmp(argv[1],"file")))) {
         fprintf(stderr,"video start|listen|file SECONDS [768|960|1404|desktop]\n"); return 2;
     }
-    if(argc==4) width=desktop ? 1404 : atoi(argv[3]);
+    if(daily || argc==4) width=desktop ? 1404 : atoi(argv[3]);
     check(desktop && !strcmp(argv[1],"file"),"desktop needs USB");
     check(width!=768 && width!=960 && width!=1404,"width");
     height=width*4/3;
-    int seconds=atoi(argv[2]); check(seconds<1 || seconds>3600,"duration");
+    int seconds=daily ? 0 : atoi(argv[2]);
+    if(!daily) check(seconds<1 || seconds>3600,"duration");
+    if(desktop) {
+        if(daily) enableControlReporting();
+        interactive=canControl();
+        if(!CGPreflightScreenCaptureAccess() || (daily && !interactive))
+            deny(ACCESS,"Enable screen recording and Accessibility for NoteP");
+        if(!interactive) puts("View only: grant Accessibility and restart to enable touch");
+        lockDesktop();
+        signal(SIGTERM,interrupted);
+        signal(SIGINT,interrupted);
+        atexit(cancelControl);
+    }
     FILE *file=NULL;
     if(!strcmp(argv[1],"file")) { file=fopen("sample.h264","wb"); check(!file,"open sample"); }
     else setup(!strcmp(argv[1],"start"));
-    if(desktop) startDesktop();
+    if(desktop) { checkAccess(); startDesktop(); }
     VTCompressionSessionRef session;
     NSDictionary *spec=@{(id)kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder:@YES};
     check(VTCompressionSessionCreate(NULL,width,height,kCMVideoCodecType_H264,(CFDictionaryRef)spec,
@@ -209,30 +358,42 @@ int main(int argc,char **argv) {
     CVPixelBufferRef pixel=NULL;
     NSDictionary *opts=@{(id)kCVPixelBufferIOSurfacePropertiesKey:@{}};
     if(!desktop) check(CVPixelBufferCreate(NULL,width,height,kCVPixelFormatType_32BGRA,(CFDictionaryRef)opts,&pixel),"pixel buffer");
-    uint32_t size[]={htonl(width),htonl(height),0};
-    if(!file) message(1,size,sizeof size);
+    uint32_t size[]={htonl(width),htonl(height),htonl(interactive)};
+    if(!file) { message(1,size,sizeof size); streaming=true; }
     check(VTCompressionSessionPrepareToEncodeFrames(session),"prepare encoder");
     const char *mode=getenv("NOTEP_REFRESH");
     bool refresh=regalEnabled(desktop,mode);
     if(desktop) printf("Supplemental refresh: %s\n",refresh ? "REGAL" : "off");
     if(!desktop) draw(pixel,0); // Warm the font cache before starting the frame clock.
-    printf("%dx%d %d fps for %d s\n",width,height,fps,seconds);
-    double start=now();
+    if(daily) puts("Daily session active, no timer");
+    else printf("%dx%d %d fps for %d s\n",width,height,fps,seconds);
+    double start=now(); lastPeer=start;
     Sampling stats={0};
     bool trace=desktop && getenv("NOTEP_TRACE")!=NULL;
-    int ticks=seconds*fps;
-    for(int tick=0;tick<ticks || (desktop && sent>acked);tick++) @autoreleasepool {
+    int64_t ticks=seconds*fps;
+    for(int64_t tick=0;daily || tick<ticks || (desktop && sent>acked);tick++) @autoreleasepool {
         if(trace && tick && tick%fps==0)
-            printf("second=%d frames=%d ack=%d idle=%d skipped=%d followups=%d\n",
+            printf("second=%lld frames=%d ack=%d idle=%d skipped=%d followups=%d\n",
                    tick/fps,sent,acked,stats.suppressed,stats.skipped,stats.followUps);
-        bool draining=tick>=ticks;
+        checkStop();
+        if(interactive) {
+            checkControl(now());
+            if(tick%fps==0 && !canControl()) deny(ACCESS,"Accessibility permission revoked");
+        }
+        if(desktop && tick%fps==0 && !CGPreflightScreenCaptureAccess()) deny(ACCESS,"Screen permission revoked");
+        bool draining=!daily && tick>=ticks;
         bool late=false;
         if(!file) {
             double wait=start+tick/(double)fps-now();
-            while(acked<sent && wait>0 && receiveAck(MAX(1,(int)(wait*1000)))) wait=start+tick/(double)fps-now();
+            // Poll during idle, too. Each cycle has a time and packet budget.
+            for(int i=0;i<64 && wait>0 && pollInput(desktop,sent,acked);i++) {
+                if(!receiveMessage(MAX(1,(int)(wait*1000)))) break;
+                wait=start+tick/(double)fps-now();
+            }
             wait=start+tick/(double)fps-now();
             if(wait>0) usleep((useconds_t)(wait*1e6));
-            if(sent>acked && wait<=0) receiveAck(1);
+            if(pollInput(desktop,sent,acked) && wait<=0) receiveMessage(1);
+            if(desktop && now()-lastPeer>5) deny(RETRY,"Tablet heartbeat timeout");
             late=wait< -0.1;
         }
         int pending=file ? 0 : sent-acked;
@@ -273,6 +434,7 @@ int main(int argc,char **argv) {
         check(VTCompressionSessionCompleteFrames(session,kCMTimeInvalid),"flush");
         check(!sample,"missing sample");
         sendFrame(sample,sent,refresh,change,file);
+        transmitted=sent;
         stats.lastWrite=now();
         CFRelease(sample);
         if(sent%100==0) printf("sent=%d ack=%d skipped=%d suppressed=%d followups=%d mean=%.1fms peak=%.1fms\n",
@@ -280,7 +442,8 @@ int main(int argc,char **argv) {
     }
     if(file) fclose(file);
     else {
-        while(acked<sent) check(!receiveAck(4000),"final ACK");
+        while(acked<sent) check(!receiveMessage(4000),"final ACK");
+        cancelControl();
         message(32,NULL,0);
         printf("sent=%d decoded=%d unconfirmed=%d skipped=%d suppressed=%d followups=%d nops=%d fps=%.2f mean=%.1fms peak=%.1fms\n",
                sent,received,sent-received,stats.skipped,stats.suppressed,stats.followUps,stats.nops,received/(now()-start),totalMs/MAX(1,received),peakMs);

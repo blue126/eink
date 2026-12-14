@@ -6,10 +6,13 @@
 
 一根 USB 数据线连接 Mac 和 Note Plus。Mac 创建独立的竖屏桌面，用户能将 calibre 或 PDF 窗口拖过去阅读，用手指点击、翻页、滚动。首次授权后，日常使用争取做到插线即连，无需 Wi-Fi、ADB 转发或手动运行补偿脚本。
 
-## 下次开发从这里开始
+## 使用 NoteP
 
-1. 按[视频原型说明](poc/video/README.md)构建并启动。已在配件模式时，轻点平板结果页，在构建输出目录运行 `./video listen 300 desktop`。普通 MTP 模式用 `./video start 300 desktop`。将 PDF 或 calibre 窗口拖到 NoteP USB 副屏。
-2. 下一步为 M3 触控。将 SurfaceView 有效画面映射到副屏逻辑坐标，覆盖负坐标和 HiDPI。先验证四角和中心，再验证翻页、拖动和滚动。保留 [M0 原型](poc/aoa/README.md)用于排查 USB 问题。
+按[构建与安装说明](poc/video/README.md)配套安装 NoteP.app 和 video.apk。运行 Mac 菜单栏应用，允许屏幕录制和辅助功能，接线后在菜单确认设备，并在 NoteP 允许 USB 配件。需要登录时自动启动可勾选“登录时打开”，再次点击关闭。日常连接无测试计时，自动识别普通 USB 和配件模式。
+
+把文档拖到 NoteP USB 副屏。单指轻点选中文档，上下滑动滚动，左滑下一页，右滑上一页，按住半秒再移动拖动。翻页仅发给副屏触点下的焦点窗口。断线或睡眠后应用会重新等待连接，菜单提供状态、停止和重试入口。
+
+手势和连接恢复需按[实机验证步骤](poc/video/README.md#验证)复核，尤其是关闭调试与 Wi-Fi 后的三轮插拔和唤醒。触控和自动恢复的代码已加入，以下勾选项记录实机验收进度。USB 排查保留 [M0 原型](poc/aoa/README.md)。
 
 ## 实机基线
 
@@ -30,7 +33,7 @@
 
 - **优先评估 [Spanly](https://github.com/caigenix/spanly)**。Mac 端已有[虚拟显示器](https://github.com/caigenix/spanly/blob/main/src/platform/mac/display.cpp)、[USB 配件传输](https://github.com/caigenix/spanly/blob/main/src/core/usb.cpp)和[公开协议](https://github.com/caigenix/spanly/blob/main/docs/PROTOCOL.md)，支持竖屏与触控。先核对现有客户端兼容性，必要时单独实现 API 23 接收端。桌面端采用 GPL-3.0-or-later，复用源码时注意分发义务。
 - **备选参考 [Screenlet macOS](https://github.com/DavideLoconte/Screenlet-macos) 和 [Companion](https://github.com/DavideLoconte/Screenlet-companion)**。两端采用 MIT。现有 Android 工程要求 API 33 且限定横屏，适合参考解码和输入逻辑。
-- **USB 基线**遵循 [Android Open Accessory](https://source.android.com/docs/core/interaction/accessories/aoa)。现有 Mac 程序只匹配本机测试过的产品编号。正式版需处理设备选择、授权、断线重连和 USB 包长为 512 字节整数倍的情况。
+- **USB 基线**遵循 [Android Open Accessory](https://source.android.com/docs/core/interaction/accessories/aoa)。现有 Mac 程序只匹配本机测试过的产品编号。当前实现核对单台设备身份并避开 512 字节整数倍的 USB 写入。
 
 ## 建议验收顺序
 

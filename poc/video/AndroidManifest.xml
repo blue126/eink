@@ -1,0 +1,11 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="local.notep.video" android:versionCode="1" android:versionName="1.0">
+ <uses-sdk android:minSdkVersion="23" android:targetSdkVersion="23"/>
+ <uses-feature android:name="android.hardware.usb.accessory"/>
+ <application android:label="NoteP Video" android:allowBackup="false" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+  <activity android:name=".Main" android:screenOrientation="portrait" android:exported="true" android:launchMode="singleTask" android:configChanges="orientation|screenSize|keyboardHidden">
+   <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+   <intent-filter><action android:name="android.hardware.usb.action.USB_ACCESSORY_ATTACHED"/></intent-filter>
+   <meta-data android:name="android.hardware.usb.action.USB_ACCESSORY_ATTACHED" android:resource="@xml/accessory"/>
+  </activity>
+ </application>
+</manifest>

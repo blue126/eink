@@ -1,0 +1,19 @@
+# Local environment values; share only reviewed, value-free examples.
+.env
+.env.*
+!.env.example
+
+# Operating-system metadata, not project configuration.
+.DS_Store
+
+# Local tool state (onboarding evidence and similar run-time files).
+/.agent/runtime/
+
+# Shared Agent definitions, dependency locks and formal project documents
+# are intentionally NOT excluded here. Add stack-specific rules as needed.
+
+# Agent bootstrap: reviewed local-only paths
+/.claude/settings.local.json
+/.claude/.cc-writes/
+/.claude/worktrees/
+/.agents/worktrees/

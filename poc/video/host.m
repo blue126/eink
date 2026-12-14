@@ -1,0 +1,259 @@
+#import <Foundation/Foundation.h>
+#import <VideoToolbox/VideoToolbox.h>
+#import <CoreText/CoreText.h>
+#include <libusb.h>
+#include <unistd.h>
+#import "desktop.h"
+#include <arpa/inet.h>
+
+static libusb_device_handle *usb;
+static int inEP, outEP;
+static int width=768, height=1024;
+static const int fps=10;
+static void check(int rc, const char *what) {
+    if (rc) { fprintf(stderr,"%s failed (%d)\n",what,rc); exit(1); }
+}
+static double now(void) { return clock_gettime_nsec_np(CLOCK_MONOTONIC)/1e9; }
+
+static bool connectDevice(bool accessory) {
+    libusb_device **list;
+    ssize_t n=libusb_get_device_list(NULL,&list);
+    if(n<0) check((int)n,"list devices");
+    for(int i=0;i<n;i++) {
+        struct libusb_device_descriptor d;
+        if(libusb_get_device_descriptor(list[i],&d)) continue;
+        if(accessory ? (d.idVendor!=0x18d1 || (d.idProduct!=0x2d00 && d.idProduct!=0x2d01))
+                     : (d.idVendor!=0x2207 || d.idProduct!=0x0011)) continue;
+        check(usb!=NULL,"multiple devices");
+        check(libusb_open(list[i],&usb),"open");
+    }
+    libusb_free_device_list(list,1);
+    return usb!=NULL;
+}
+static void setup(bool start) {
+    check(libusb_init(NULL),"USB init");
+    if(start) {
+        check(!connectDevice(false),"find NoteP");
+        unsigned char product[128]={0}, version[2];
+        struct libusb_device_descriptor desc;
+        check(libusb_get_device_descriptor(libusb_get_device(usb),&desc),"descriptor");
+        check(libusb_get_string_descriptor_ascii(usb,desc.iProduct,product,sizeof product)<0 ||
+              strcmp((char*)product,"NoteP"),"product");
+        check(libusb_control_transfer(usb,0xc0,51,0,0,version,2,2000)!=2 ||
+              version[0]!=2 || version[1],"AOA version");
+        const char *info[]={"NoteP Lab","NoteP Video","M1","1.0","","NoteP-Video"};
+        for(int i=0;i<6;i++) if(*info[i]) {
+            int n=(int)strlen(info[i])+1;
+            check(libusb_control_transfer(usb,0x40,52,0,i,(void*)info[i],n,2000)!=n,"AOA identity");
+        }
+        check(libusb_control_transfer(usb,0x40,53,0,0,NULL,0,2000),"AOA start");
+        libusb_close(usb); usb=NULL;
+    }
+    for(int i=0;i<100 && !connectDevice(true);i++) usleep(200000);
+    check(!usb,"find accessory");
+    struct libusb_config_descriptor *cfg;
+    check(libusb_get_active_config_descriptor(libusb_get_device(usb),&cfg),"configuration");
+    const struct libusb_interface_descriptor *d=cfg->interface[0].altsetting;
+    check(d->bInterfaceNumber || d->bInterfaceClass!=255 || d->bInterfaceSubClass==0x42,"AOA interface");
+    for(int i=0;i<d->bNumEndpoints;i++) {
+        const struct libusb_endpoint_descriptor *ep=&d->endpoint[i];
+        if((ep->bmAttributes&3)!=2) continue;
+        if(ep->bEndpointAddress&128) inEP=ep->bEndpointAddress;
+        else outEP=ep->bEndpointAddress;
+    }
+    libusb_free_config_descriptor(cfg);
+    check(!inEP || !outEP,"bulk endpoints");
+    check(libusb_claim_interface(usb,0),"claim");
+    puts("Waiting for NoteP Video permission");
+    uint8_t hello[64]; int n;
+    check(libusb_bulk_transfer(usb,inEP,hello,sizeof hello,&n,180000),"hello");
+    check(n!=50 || memcmp(hello,"\x5a\x0b\0\0\0\x2c",6),"unexpected hello");
+}
+static void message(uint8_t type, const void *data, uint32_t len) {
+    uint8_t header[]={90,type,len>>24,len>>16,len>>8,len};
+    NSMutableData *packet=[NSMutableData dataWithBytes:header length:6];
+    if(len) [packet appendBytes:data length:len];
+    // A short packet terminates each accessory read, including the final fragment.
+    for(size_t pos=0;pos<packet.length;) {
+        int chunk=(int)MIN(16383,packet.length-pos), sent;
+        if(chunk%512==0) chunk--;
+        check(libusb_bulk_transfer(usb,outEP,(uint8_t*)packet.bytes+pos,chunk,&sent,3000),"send");
+        check(sent!=chunk,"short write");
+        pos+=sent;
+    }
+}
+static void label(CGContextRef c, NSString *text, CGFloat y, CGFloat size) {
+    CTFontRef font=CTFontCreateWithName(CFSTR("Menlo"),size,NULL);
+    NSDictionary *attrs=@{(id)kCTFontAttributeName:(id)font};
+    NSAttributedString *s=[[NSAttributedString alloc] initWithString:text attributes:attrs];
+    CTLineRef line=CTLineCreateWithAttributedString((CFAttributedStringRef)s);
+    CGContextSetTextPosition(c,(768-CTLineGetTypographicBounds(line,NULL,NULL,NULL))/2,y);
+    CTLineDraw(line,c);
+    CFRelease(line); [s release]; CFRelease(font);
+}
+static void draw(CVPixelBufferRef pixel,int frame) {
+    CVPixelBufferLockBaseAddress(pixel,0);
+    CGColorSpaceRef rgb=CGColorSpaceCreateDeviceRGB();
+    CGContextRef c=CGBitmapContextCreate(CVPixelBufferGetBaseAddress(pixel),width,height,8,
+        CVPixelBufferGetBytesPerRow(pixel),rgb,kCGBitmapByteOrder32Little|kCGImageAlphaNoneSkipFirst);
+    check(!c,"bitmap");
+    CGContextSetGrayFillColor(c,1,1);
+    CGContextFillRect(c,CGRectMake(0,0,width,height));
+    CGContextScaleCTM(c,width/768.0,height/1024.0);
+    CGContextSetGrayFillColor(c,0,1);
+    for(int i=0;i<4;i++) {
+        int x=i&1 ? 748:20, y=i&2 ? 1004:20;
+        CGContextFillRect(c,CGRectMake(x,y,i&1?-60:60,i&2?-6:6));
+        CGContextFillRect(c,CGRectMake(x,y,i&1?-6:6,i&2?-60:60));
+    }
+    label(c,@"NOTE P   /   USB VIDEO",870,38);
+    label(c,[NSString stringWithFormat:@"FRAME %06d",frame],744,70);
+    CGContextSetLineWidth(c,6);
+    CGContextStrokeEllipseInRect(c,CGRectMake(224,328,320,320));
+    double a=frame*2*M_PI/100;
+    CGContextFillEllipseInRect(c,CGRectMake(365+120*sin(a),469+120*cos(a),38,38));
+    label(c,[NSString stringWithFormat:@"Reading test   %d x %d   10 fps",width,height],220,28);
+    label(c,@"The quick brown fox jumps over the lazy dog.",160,20);
+    label(c,@"0123456789   Il1   O0   H.264 / AVC",112,15);
+    CGContextRelease(c); CGColorSpaceRelease(rgb);
+    CVPixelBufferUnlockBaseAddress(pixel,0);
+}
+
+static void encode(void *ctx,void *ref,OSStatus status,VTEncodeInfoFlags flags,CMSampleBufferRef sample) {
+    check(status,"encode callback"); check(!sample,"dropped by encoder");
+    CFRetain(sample);
+    *(CMSampleBufferRef*)ref=sample;
+}
+static void sendFrame(CMSampleBufferRef sample,int idNum,FILE *file) {
+    static const uint8_t prefix[]={0,0,0,1};
+    CFArrayRef attrs=CMSampleBufferGetSampleAttachmentsArray(sample,true);
+    bool key=!CFDictionaryContainsKey(CFArrayGetValueAtIndex(attrs,0),kCMSampleAttachmentKey_NotSync);
+    if(key) {
+        NSMutableData *config=[NSMutableData data];
+        CMFormatDescriptionRef fmt=CMSampleBufferGetFormatDescription(sample);
+        size_t count=1;
+        for(size_t i=0;i<count;i++) {
+            const uint8_t *p; size_t n; int lengthBytes;
+            check(CMVideoFormatDescriptionGetH264ParameterSetAtIndex(fmt,i,&p,&n,&count,&lengthBytes),"SPS/PPS");
+            check(lengthBytes!=4,"NAL length");
+            [config appendBytes:prefix length:4]; [config appendBytes:p length:n];
+        }
+        if(file) fwrite(config.bytes,1,config.length,file);
+        else message(2,config.bytes,(uint32_t)config.length);
+    }
+    CMBlockBufferRef block=CMSampleBufferGetDataBuffer(sample);
+    size_t n=CMBlockBufferGetDataLength(block);
+    NSMutableData *payload=[NSMutableData dataWithLength:n+5];
+    uint8_t *b=payload.mutableBytes;
+    b[0]=key; uint32_t frame=htonl(idNum); memcpy(b+1,&frame,4);
+    b+=5;
+    check(CMBlockBufferCopyDataBytes(block,0,n,b),"copy sample");
+    for(size_t i=0;i<n;) {
+        check(n-i<4,"NAL header");
+        uint32_t len; memcpy(&len,b+i,4); len=ntohl(len);
+        check(!len || len>n-i-4,"NAL body");
+        memcpy(b+i,prefix,4); i+=4+len;
+    }
+    if(file) fwrite(b,1,n,file);
+    else message(3,payload.bytes,(uint32_t)payload.length);
+}
+
+static int sent, acked, received;
+static double times[8], totalMs, peakMs;
+static bool receiveAck(int timeout) {
+    uint8_t ack[64]; int n;
+    int rc=libusb_bulk_transfer(usb,inEP,ack,sizeof ack,&n,timeout);
+    if(rc==LIBUSB_ERROR_TIMEOUT) return false;
+    check(rc,"ACK"); check(n!=10 || memcmp(ack,"\x5a\x0c\0\0\0\4",6),"ACK format");
+    uint32_t idNum; memcpy(&idNum,ack+6,4); idNum=ntohl(idNum);
+    check(idNum<=acked || idNum>sent,"ACK sequence");
+    acked=idNum; received++;
+    double ms=(now()-times[acked%8])*1000;
+    totalMs+=ms; peakMs=MAX(peakMs,ms);
+    return true;
+}
+int main(int argc,char **argv) {
+ @autoreleasepool {
+    setbuf(stdout,NULL);
+    bool desktop=argc==4 && !strcmp(argv[3],"desktop");
+    if(argc==2 && !strcmp(argv[1],"probe")) {
+        startDesktop();
+        CVPixelBufferRelease(copyDesktopFrame());
+        stopDesktop();
+        return 0;
+    }
+    if((argc!=3 && argc!=4) || (strcmp(argv[1],"start") && strcmp(argv[1],"listen") && strcmp(argv[1],"file"))) {
+        fprintf(stderr,"video start|listen|file SECONDS [768|960|1404|desktop]\n"); return 2;
+    }
+    if(argc==4) width=desktop ? 1404 : atoi(argv[3]);
+    check(desktop && !strcmp(argv[1],"file"),"desktop needs USB");
+    check(width!=768 && width!=960 && width!=1404,"width");
+    height=width*4/3;
+    int seconds=atoi(argv[2]); check(seconds<1 || seconds>3600,"duration");
+    FILE *file=NULL;
+    if(!strcmp(argv[1],"file")) { file=fopen("sample.h264","wb"); check(!file,"open sample"); }
+    else setup(!strcmp(argv[1],"start"));
+    if(desktop) startDesktop();
+    VTCompressionSessionRef session;
+    NSDictionary *spec=@{(id)kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder:@YES};
+    check(VTCompressionSessionCreate(NULL,width,height,kCMVideoCodecType_H264,(CFDictionaryRef)spec,
+          NULL,NULL,encode,NULL,&session),"VideoToolbox");
+    NSDictionary *props=@{(id)kVTCompressionPropertyKey_RealTime:@YES,
+        (id)kVTCompressionPropertyKey_AllowFrameReordering:@NO,
+        (id)kVTCompressionPropertyKey_MaxKeyFrameInterval:@10,
+        (id)kVTCompressionPropertyKey_ExpectedFrameRate:@10,
+        (id)kVTCompressionPropertyKey_AverageBitRate:@2000000,
+        (id)kVTCompressionPropertyKey_ProfileLevel:(id)kVTProfileLevel_H264_Baseline_AutoLevel};
+    check(VTSessionSetProperties(session,(CFDictionaryRef)props),"encoder settings");
+    CVPixelBufferRef pixel=NULL;
+    NSDictionary *opts=@{(id)kCVPixelBufferIOSurfacePropertiesKey:@{}};
+    if(!desktop) check(CVPixelBufferCreate(NULL,width,height,kCVPixelFormatType_32BGRA,(CFDictionaryRef)opts,&pixel),"pixel buffer");
+    uint32_t size[]={htonl(width),htonl(height),0};
+    if(!file) message(1,size,sizeof size);
+    check(VTCompressionSessionPrepareToEncodeFrames(session),"prepare encoder");
+    if(!desktop) draw(pixel,0); // Warm the font cache before starting the frame clock.
+    printf("%dx%d %d fps for %d s\n",width,height,fps,seconds);
+    double start=now();
+    int skipped=0;
+    for(int tick=0;tick<seconds*fps;tick++) @autoreleasepool {
+        if(!file) {
+            double wait=start+tick/(double)fps-now();
+            while(acked<sent && wait>0 && receiveAck(MAX(1,(int)(wait*1000)))) wait=start+tick/(double)fps-now();
+            wait=start+tick/(double)fps-now();
+            if(wait>0) usleep((useconds_t)(wait*1e6));
+            if(sent>acked && wait<=0) receiveAck(1);
+            check(sent>acked && now()-times[(acked+1)%8]>4,"decoder stalled");
+            if(sent-acked>=4 || wait< -0.1) { skipped++; continue; }
+        }
+        // Leave a slot after the IDR. RK3288 may wait for the next input before output.
+        bool recover=!file && sent-acked==2;
+        CFDictionaryRef options=recover ?
+            (CFDictionaryRef)@{(id)kVTEncodeFrameOptionKey_ForceKeyFrame:@YES} : NULL;
+        sent++;
+        times[sent%8]=now();
+        if(desktop) pixel=copyDesktopFrame();
+        else draw(pixel,sent);
+        CMSampleBufferRef sample=NULL;
+        check(VTCompressionSessionEncodeFrame(session,pixel,CMTimeMake(tick,fps),CMTimeMake(1,fps),
+              options,&sample,NULL),"encode frame");
+        check(VTCompressionSessionCompleteFrames(session,kCMTimeInvalid),"flush");
+        if(desktop) CVPixelBufferRelease(pixel);
+        check(!sample,"missing sample");
+        sendFrame(sample,sent,file); CFRelease(sample);
+        if(sent%100==0) printf("sent=%d ack=%d skipped=%d mean=%.1fms peak=%.1fms\n",
+            sent,acked,skipped,totalMs/MAX(1,received),peakMs);
+    }
+    if(file) fclose(file);
+    else {
+        while(acked<sent) check(!receiveAck(4000),"final ACK");
+        message(32,NULL,0);
+        printf("sent=%d decoded=%d skipped=%d fps=%.2f mean=%.1fms peak=%.1fms\n",
+               sent,received,skipped,received/(now()-start),totalMs/received,peakMs);
+        libusb_release_interface(usb,0); libusb_close(usb); libusb_exit(NULL);
+    }
+    if(desktop) stopDesktop();
+    else CVPixelBufferRelease(pixel);
+    VTCompressionSessionInvalidate(session); CFRelease(session);
+ }
+ return 0;
+}

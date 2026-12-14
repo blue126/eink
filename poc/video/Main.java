@@ -18,6 +18,7 @@ public class Main extends Activity implements SurfaceHolder.Callback {
     TextView status;
     Surface surface;
     volatile ParcelFileDescriptor current;
+    Refresh refresh;
     boolean asked;
 
     final BroadcastReceiver receiver = new BroadcastReceiver() {
@@ -74,6 +75,8 @@ public class Main extends Activity implements SurfaceHolder.Callback {
     void close() {
         ParcelFileDescriptor fd=current;
         current=null;
+        if(refresh!=null) refresh.close();
+        refresh=null;
         if (fd!=null) try { fd.close(); } catch(IOException ignored) {}
     }
     void probe(boolean retry) {
@@ -99,12 +102,26 @@ public class Main extends Activity implements SurfaceHolder.Callback {
         if (fd==null) { show("无法打开 USB 接口"); return; }
         current=fd;
         Surface target=surface;
+        Handler handler=new Handler(Looper.getMainLooper());
+        Refresh session=new Refresh(new Refresh.Ui() {
+            public long now() { return SystemClock.uptimeMillis(); }
+            public void schedule(Runnable task,long delay) { handler.postDelayed(task,delay); }
+            public void cancel(Runnable task) { handler.removeCallbacks(task); }
+            public int width() { return view.getWidth(); }
+            public int height() { return view.getHeight(); }
+            public boolean valid() {
+                return current==fd && surface==target && target.isValid() && view.isAttachedToWindow();
+            }
+            public void log(String message) { Log.i(TAG,message); }
+        },view,View.class,"android.onyx.ViewUpdateHelper");
+        refresh=session;
         show("已连接，等待视频");
         new Thread(() -> {
             try {
-                int frames=stream(fd,target);
+                int frames=stream(fd,target,session);
                 finishSession(fd,"已解码 "+frames+" 帧");
             } catch(Exception e) {
+                session.close();
                 Log.e(TAG,"stream",e);
                 finishSession(fd,"视频中断 "+e);
             }
@@ -117,7 +134,7 @@ public class Main extends Activity implements SurfaceHolder.Callback {
         if (!ok) throw new IOException("invalid video stream");
     }
 
-    int stream(ParcelFileDescriptor fd,Surface target) throws Exception {
+    int stream(ParcelFileDescriptor fd,Surface target,Refresh session) throws Exception {
         // Always read a full accessory transfer before parsing variable-length messages.
         DataInputStream in=new DataInputStream(new BufferedInputStream(
             new FileInputStream(fd.getFileDescriptor()) {
@@ -146,11 +163,13 @@ public class Main extends Activity implements SurfaceHolder.Callback {
                     if(index<0) continue;
                     int id=(int)(info.presentationTimeUs/100000);
                     codec.releaseOutputBuffer(index,true);
+                    session.submitted(id);
                     ack.putInt(6,id);
                     out.write(ack.array());
                     if(id==1 || id%100==0) Log.i(TAG,"render submitted="+id);
                 }
             } catch(Exception e) {
+                session.close();
                 Log.e(TAG,"decoder",e); finishSession(fd,"解码中断 "+e);
             }
         });
@@ -177,8 +196,10 @@ public class Main extends Activity implements SurfaceHolder.Callback {
                     continue;
                 }
                 require(started && type==3 && n>5 && n<=data.length+5);
-                boolean key=(in.readUnsignedByte()&1)!=0;
+                int flags=in.readUnsignedByte();
+                boolean key=(flags&1)!=0;
                 int id=in.readInt();
+                session.input(id,flags);
                 n-=5;
                 in.readFully(data,0,n);
                 if(id!=last+1) needKey=true;
@@ -197,6 +218,7 @@ public class Main extends Activity implements SurfaceHolder.Callback {
             }
             throw new EOFException();
         } finally {
+            session.close();
             drain.interrupt();
             drain.join();
             codec.release();

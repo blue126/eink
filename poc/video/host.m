@@ -124,7 +124,7 @@ static void encode(void *ctx,void *ref,OSStatus status,VTEncodeInfoFlags flags,C
     CFRetain(sample);
     *(CMSampleBufferRef*)ref=sample;
 }
-static void sendFrame(CMSampleBufferRef sample,int idNum,FILE *file) {
+static void sendFrame(CMSampleBufferRef sample,int idNum,bool refresh,enum Change change,FILE *file) {
     static const uint8_t prefix[]={0,0,0,1};
     CFArrayRef attrs=CMSampleBufferGetSampleAttachmentsArray(sample,true);
     bool key=!CFDictionaryContainsKey(CFArrayGetValueAtIndex(attrs,0),kCMSampleAttachmentKey_NotSync);
@@ -145,7 +145,7 @@ static void sendFrame(CMSampleBufferRef sample,int idNum,FILE *file) {
     size_t n=CMBlockBufferGetDataLength(block);
     NSMutableData *payload=[NSMutableData dataWithLength:n+5];
     uint8_t *b=payload.mutableBytes;
-    b[0]=key; uint32_t frame=htonl(idNum); memcpy(b+1,&frame,4);
+    b[0]=frameFlags(key,refresh,change); uint32_t frame=htonl(idNum); memcpy(b+1,&frame,4);
     b+=5;
     check(CMBlockBufferCopyDataBytes(block,0,n,b),"copy sample");
     for(size_t i=0;i<n;) {
@@ -178,7 +178,8 @@ int main(int argc,char **argv) {
     bool desktop=argc==4 && !strcmp(argv[3],"desktop");
     if(argc==2 && !strcmp(argv[1],"probe")) {
         startDesktop();
-        CVPixelBufferRelease(copyDesktopFrame());
+        enum Change change;
+        CVPixelBufferRelease(copyDesktopFrame(NULL,&change));
         stopDesktop();
         return 0;
     }
@@ -202,7 +203,7 @@ int main(int argc,char **argv) {
         (id)kVTCompressionPropertyKey_AllowFrameReordering:@NO,
         (id)kVTCompressionPropertyKey_MaxKeyFrameInterval:@10,
         (id)kVTCompressionPropertyKey_ExpectedFrameRate:@10,
-        (id)kVTCompressionPropertyKey_AverageBitRate:@2000000,
+        (id)kVTCompressionPropertyKey_AverageBitRate:desktop ? @6000000 : @2000000,
         (id)kVTCompressionPropertyKey_ProfileLevel:(id)kVTProfileLevel_H264_Baseline_AutoLevel};
     check(VTSessionSetProperties(session,(CFDictionaryRef)props),"encoder settings");
     CVPixelBufferRef pixel=NULL;
@@ -211,48 +212,82 @@ int main(int argc,char **argv) {
     uint32_t size[]={htonl(width),htonl(height),0};
     if(!file) message(1,size,sizeof size);
     check(VTCompressionSessionPrepareToEncodeFrames(session),"prepare encoder");
+    const char *mode=getenv("NOTEP_REFRESH");
+    bool refresh=regalEnabled(desktop,mode);
+    if(desktop) printf("Supplemental refresh: %s\n",refresh ? "REGAL" : "off");
     if(!desktop) draw(pixel,0); // Warm the font cache before starting the frame clock.
     printf("%dx%d %d fps for %d s\n",width,height,fps,seconds);
     double start=now();
-    int skipped=0;
-    for(int tick=0;tick<seconds*fps;tick++) @autoreleasepool {
+    Sampling stats={0};
+    bool trace=desktop && getenv("NOTEP_TRACE")!=NULL;
+    int ticks=seconds*fps;
+    for(int tick=0;tick<ticks || (desktop && sent>acked);tick++) @autoreleasepool {
+        if(trace && tick && tick%fps==0)
+            printf("second=%d frames=%d ack=%d idle=%d skipped=%d followups=%d\n",
+                   tick/fps,sent,acked,stats.suppressed,stats.skipped,stats.followUps);
+        bool draining=tick>=ticks;
+        bool late=false;
         if(!file) {
             double wait=start+tick/(double)fps-now();
             while(acked<sent && wait>0 && receiveAck(MAX(1,(int)(wait*1000)))) wait=start+tick/(double)fps-now();
             wait=start+tick/(double)fps-now();
             if(wait>0) usleep((useconds_t)(wait*1e6));
             if(sent>acked && wait<=0) receiveAck(1);
-            check(sent>acked && now()-times[(acked+1)%8]>4,"decoder stalled");
-            if(sent-acked>=4 || wait< -0.1) { skipped++; continue; }
+            late=wait< -0.1;
         }
+        int pending=file ? 0 : sent-acked;
+        double sampled=now();
+        enum Change change=draining ? SAME : CHANGED;
+        CVPixelBufferRef next=NULL;
+        if(desktop && !draining && !late && pending<4) next=copyDesktopFrame(pixel,&change);
+        enum Action action=sampleAction(&stats,pending,late,change,draining,sampled,times[(acked+1)%8]);
+        if(action==ACK_TIMEOUT) {
+            fprintf(stderr,"decoder ACK timeout sent=%d ack=%d unconfirmed=%d followups=%d\n",
+                    sent,acked,sent-received,stats.followUps);
+            return 1;
+        }
+        if(action==DONE) break;
+        if(action==SKIP || action==WAIT_ACK) continue;
+        if(action==SUPPRESS || action==NOP) {
+            CVPixelBufferRelease(next);
+            if(action==NOP) {
+                message(0,NULL,0);
+                stats.lastWrite=now();
+            }
+            continue;
+        }
+        if(draining) next=CVPixelBufferRetain(pixel);
         // Leave a slot after the IDR. RK3288 may wait for the next input before output.
-        bool recover=!file && sent-acked==2;
+        bool recover=!file && pending==2;
         CFDictionaryRef options=recover ?
             (CFDictionaryRef)@{(id)kVTEncodeFrameOptionKey_ForceKeyFrame:@YES} : NULL;
         sent++;
-        times[sent%8]=now();
-        if(desktop) pixel=copyDesktopFrame();
-        else draw(pixel,sent);
+        times[sent%8]=sampled;
+        if(desktop) {
+            CVPixelBufferRelease(pixel);
+            pixel=next;
+        } else draw(pixel,sent);
         CMSampleBufferRef sample=NULL;
         check(VTCompressionSessionEncodeFrame(session,pixel,CMTimeMake(tick,fps),CMTimeMake(1,fps),
               options,&sample,NULL),"encode frame");
         check(VTCompressionSessionCompleteFrames(session,kCMTimeInvalid),"flush");
-        if(desktop) CVPixelBufferRelease(pixel);
         check(!sample,"missing sample");
-        sendFrame(sample,sent,file); CFRelease(sample);
-        if(sent%100==0) printf("sent=%d ack=%d skipped=%d mean=%.1fms peak=%.1fms\n",
-            sent,acked,skipped,totalMs/MAX(1,received),peakMs);
+        sendFrame(sample,sent,refresh,change,file);
+        stats.lastWrite=now();
+        CFRelease(sample);
+        if(sent%100==0) printf("sent=%d ack=%d skipped=%d suppressed=%d followups=%d mean=%.1fms peak=%.1fms\n",
+            sent,acked,stats.skipped,stats.suppressed,stats.followUps,totalMs/MAX(1,received),peakMs);
     }
     if(file) fclose(file);
     else {
         while(acked<sent) check(!receiveAck(4000),"final ACK");
         message(32,NULL,0);
-        printf("sent=%d decoded=%d skipped=%d fps=%.2f mean=%.1fms peak=%.1fms\n",
-               sent,received,skipped,received/(now()-start),totalMs/received,peakMs);
+        printf("sent=%d decoded=%d unconfirmed=%d skipped=%d suppressed=%d followups=%d nops=%d fps=%.2f mean=%.1fms peak=%.1fms\n",
+               sent,received,sent-received,stats.skipped,stats.suppressed,stats.followUps,stats.nops,received/(now()-start),totalMs/MAX(1,received),peakMs);
         libusb_release_interface(usb,0); libusb_close(usb); libusb_exit(NULL);
     }
+    CVPixelBufferRelease(pixel);
     if(desktop) stopDesktop();
-    else CVPixelBufferRelease(pixel);
     VTCompressionSessionInvalidate(session); CFRelease(session);
  }
  return 0;

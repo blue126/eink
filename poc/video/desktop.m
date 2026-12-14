@@ -156,11 +156,23 @@ void startDesktop(void) {
     }
 }
 
-CVPixelBufferRef copyDesktopFrame(void) {
+CVPixelBufferRef copyDesktopFrame(CVPixelBufferRef previous, enum Change *change) {
     pump(.001);
     requireDesktop(!failed && independent(),@"Secondary display lost");
     __block CVPixelBufferRef copy;
     dispatch_sync(frames,^{ copy=CVPixelBufferRetain(latest); });
+    *change=MINOR;
+    if(previous==copy) *change=SAME;
+    else if(previous) {
+        CVPixelBufferLockFlags flags=kCVPixelBufferLock_ReadOnly;
+        requireDesktop(!CVPixelBufferLockBaseAddress(previous,flags),@"Cannot read previous frame");
+        requireDesktop(!CVPixelBufferLockBaseAddress(copy,flags),@"Cannot read current frame");
+        *change=compareBGRA(CVPixelBufferGetBaseAddress(previous),CVPixelBufferGetBytesPerRow(previous),
+                            CVPixelBufferGetBaseAddress(copy),CVPixelBufferGetBytesPerRow(copy),
+                            CVPixelBufferGetWidth(copy),CVPixelBufferGetHeight(copy));
+        CVPixelBufferUnlockBaseAddress(copy,flags);
+        CVPixelBufferUnlockBaseAddress(previous,flags);
+    }
     return copy;
 }
 void stopDesktop(void) {

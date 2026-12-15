@@ -34,11 +34,6 @@
 /_bmad/core/module-help.csv
 /_bmad/bmm/v6-shims/README.md
 /_bmad/bmm/module-help.csv
-/_bmad/scripts/config_utils.py
-/_bmad/scripts/memlog.py
-/_bmad/scripts/render_skill.py
-/_bmad/scripts/resolve_config.py
-/_bmad/scripts/resolve_customization.py
 /.agents/skills/bmad-advanced-elicitation/
 /.claude/skills/bmad-advanced-elicitation/
 /.opencode/commands/bmad-advanced-elicitation.md

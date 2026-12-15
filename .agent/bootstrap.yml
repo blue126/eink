@@ -1,0 +1,4 @@
+schema_version: 6
+source: blue126/agent-project-bootstrap
+workflow_id: bmad
+project_agents: ["claude-code", "codex", "opencode"]

@@ -1,0 +1,37 @@
+[
+  {
+    "claim": "[1] 后备尺寸、输出缩放、指针需分别核对，OBS 与 scap 代码支持。",
+    "class": "pattern",
+    "pub_date": "2026-12"
+  },
+  {
+    "claim": "[21] 电泳显示存在历史相关残留，空间半色调纹理和历史效应可以同时存在。",
+    "class": "pattern",
+    "pub_date": "2026-10"
+  },
+  {
+    "claim": "[22] GU 和 REGAL 的定义来自 SDK，未有双来源证明具体固件作用于第三方视频图层。",
+    "class": "compatibility",
+    "pub_date": "2023-04"
+  },
+  {
+    "claim": "[11] 微软与 Linux 公式支持中性灰邻域的色度取值恒定。",
+    "class": "pattern",
+    "pub_date": "2025-06"
+  },
+  {
+    "claim": "[12] ITU-T 规范和 x264 有损路径确认亮度量化机制，非硬件归因。",
+    "class": "pattern",
+    "pub_date": "2021-08"
+  },
+  {
+    "claim": "[13] 按 Android 文档，配置 Surface 时不能用 getOutputImage 直接读取解码图。",
+    "class": "compatibility",
+    "pub_date": "2026-12"
+  },
+  {
+    "claim": "[14] TigerVNC、Xpra 均支持稳定区域的延后修复思路，非特定设备兼容性结论。",
+    "class": "pattern",
+    "pub_date": "2026-12"
+  }
+]

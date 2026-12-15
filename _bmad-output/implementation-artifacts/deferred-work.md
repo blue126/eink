@@ -27,12 +27,13 @@
 - source_spec: `spec-notep-touch-daily/SPEC.md`
   summary: 测试缺口 — `retryAfter` 保护期与清除、Mac 侧 2 秒 MTP 快速失败 / 20 秒空端口窗口 / 挑战轮换均无自动测试，仅有人工实测。
   evidence: 需要为 Main 引入类似 `Refresh.Ui` 的调度抽象，或把 host 的截止与 epoch 规则抽到可被 `tests/touch.c` 引用的头文件。
-- source_spec: `spec-notep-touch-daily/SPEC.md`
-  summary: 待实测 — M3/M4 验收矩阵没有任何行标记已测；README 2.2 仅含调试开启的软件切换。物理拔插、登录自启、睡眠唤醒、关闭调试纯有线等仍待验。
-  evidence: 按 README“合并验收安排”实机执行并回填 verification.md。
 
 ## Deferred from: 2.3 hardware acceptance (2026-12-15)
 
 - source_spec: `spec-notep-touch-daily/SPEC.md`
   summary: 未定 / medium — Mac 睡眠中物理拔线时 NoteP 整机重启，last_kmsg 停在拔线前的电池记录，无 panic、看门狗或 USB 驱动错误。插回后自动恢复。Mac 唤醒状态下拔线及关闭调试的 3 次拔插均未复现。
   evidence: 依次复现三组以区分来源：强制停止 NoteP Video 并改为 MTP 或仅充电；退出 Mac 菜单应用但保留配件模式；更换线材、端口或经集线器。复现时用 Wi-Fi adb 持续读取 dmesg 和 logcat，抓取复位前日志。若仍无日志，按固件或硬件复位处理，在 README 注明避免睡眠中拔线。用户决定暂缓，后续复线时处理。
+
+- source_spec: `spec-notep-touch-daily/SPEC.md`
+  summary: 日常观察 — 数小时连续使用和长睡眠后的恢复情况随日常使用记录。
+  evidence: 2.3 已验证约 9 秒短睡眠后恢复。出现问题时记录接线、睡眠时长、恢复耗时和人工操作。

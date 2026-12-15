@@ -8,13 +8,11 @@ The Mac creates an independent 702 × 936 pt (1404 × 1872 px) virtual display, 
 
 ## Status
 
-Working daily setup, tested on one device. Version 2.3.1 has passed hardware acceptance on the author's tablet:
+Working daily setup. Observed on the author's tablet and Mac:
 
 - Login item starts the menu app; one instance; permissions survive a reboot.
 - Cable unplug and replug, Mac sleep and wake, and three replugs with USB debugging and Wi-Fi **off** all recover without manual steps.
 - Single-finger tap, scroll, page turn and long-press drag in PDF readers and calibre.
-
-Known limits are listed [below](#known-limitations).
 
 ## How it works
 
@@ -50,7 +48,7 @@ Other BOOX models or Android versions are untested. The tablet must support USB 
 
 ## Build and install
 
-From the repository root:
+First install Platform 23 and Build Tools 35.0.0 into `~/Library/Android/sdk` with Android Studio's SDK Manager or `sdkmanager "platforms;android-23" "build-tools;35.0.0"`. Then, from the repository root:
 
 ```sh
 brew install libusb openjdk@17
@@ -58,19 +56,20 @@ brew install --cask android-platform-tools
 export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
 export ANDROID_JAR="$HOME/Library/Android/sdk/platforms/android-23/android.jar"
 export BUILD_TOOLS="$HOME/Library/Android/sdk/build-tools/35.0.0"
-export OUT=/private/tmp/eink-m1
+export OUT="$HOME/.notep-build"
+umask 077
 bash poc/video/tests/run.sh
 bash poc/video/build.sh
 ```
 
-Install Platform 23 and Build Tools 35.0.0 into `~/Library/Android/sdk` with Android Studio's SDK Manager or `sdkmanager "platforms;android-23" "build-tools;35.0.0"`. The build writes `NoteP.app` and `video.apk` to `$OUT`. The app's menus and messages are in Chinese.
+The build writes `NoteP.app` and `video.apk` to `$OUT`. If your keychain has more than one code-signing identity, set `NOTEP_SIGN_IDENTITY` to the certificate's SHA-1 first. The app's menus and messages are in Chinese.
 
-1. Copy `$OUT/NoteP.app` to `~/Applications/` and open it. Allow **Screen Recording** and **Accessibility** when asked.
-2. Turn on USB debugging on the tablet once, then run `adb install -r $OUT/video.apk`.
-3. Plug in the tablet. Choose **信任 NoteP …** (trust NoteP) in the menu and allow the USB accessory on the tablet.
+1. Copy `$OUT/NoteP.app` to `~/Applications/` and open it. Choose **请求屏幕录制和设备控制权限…** (request permissions) in the menu, allow Screen Recording and Accessibility, then quit and reopen NoteP.
+2. On the tablet, turn on USB debugging and plug it in. Accept the debugging prompt on the tablet, then run `adb install -r $OUT/video.apk`.
+3. Choose **信任 NoteP …** (trust NoteP) in the menu and allow the USB accessory on the tablet.
 4. Optional: turn on **登录时打开** (open at login) in the menu. You can now turn USB debugging off.
 
-**Keep your APK signing key.** `build.sh` creates `$OUT/video.p12` on first build, and an APK signed with a different key cannot update the installed app. Back it up outside the repository; `/private/tmp` is cleared on reboot. See [poc/video/README.md](poc/video/README.md) for build details, signing and diagnostics (Chinese).
+**Keep your APK signing key.** `build.sh` creates `$OUT/video.p12` on first build, and an APK signed with a different key cannot update the installed app. Back it up outside the repository. See [poc/video/README.md](poc/video/README.md) for build details, signing and diagnostics (Chinese).
 
 ## Usage
 
@@ -87,7 +86,7 @@ Page turns go only to the focused window under your finger on the NoteP display.
 
 ## Known limitations
 
-- Tested on a single BOOX Note Plus and a single Mac.
+- Tested on a single BOOX Note Plus and a single Mac only.
 - Uses the private macOS `CGVirtualDisplay` API and Onyx's hidden refresh API. A macOS or firmware update may break them.
 - Unplugging the cable while the Mac is asleep once reset the tablet. It recovered on replug; the cause is unknown.
 - Switching the tablet to MTP while NoteP runs is undone: the Mac switches it back to video mode.
@@ -104,9 +103,7 @@ Page turns go only to the focused window under your finger on the NoteP display.
 | `_bmad-output/` | Specs, acceptance records, architecture and research, written with the [BMAD Method](https://github.com/bmad-code-org/BMAD-METHOD) |
 | `_bmad/`, `.claude/`, `.agent/`, `AGENTS.md` | AI-agent development setup used to build this project |
 
-## Background
-
-The author first tried existing options. spacedesk over Wi-Fi works in landscape, but forced portrait squeezes the image and misplaces touches. A browser-based display fell back to MJPEG and overloaded the tablet. An HDMI capture card would need the tablet to act as a USB host. USB AOA keeps the Mac as host and needs no firmware changes.
+## Credits
 
 [Spanly](https://github.com/caigenix/spanly) (GPL-3.0) inspired the virtual-display approach, and this project borrows a subset of its public message framing; no Spanly code is included. [Screenlet](https://github.com/DavideLoconte/Screenlet-macos) (MIT) was used as a reference.
 
@@ -116,4 +113,4 @@ This is an independent hobby project, not affiliated with or endorsed by Onyx In
 
 ## License
 
-[Apache License 2.0](LICENSE). The vendored BMAD files under `_bmad/` keep their own [MIT license](_bmad/LICENSE).
+[Apache License 2.0](LICENSE). The vendored BMAD files under `_bmad/` keep their own [MIT license](_bmad/LICENSE). The Mac helper statically links [libusb](https://github.com/libusb/libusb) (LGPL-2.1-or-later); if you distribute a built `NoteP.app`, follow libusb's license terms.

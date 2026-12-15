@@ -8,13 +8,11 @@ Mac 新建一块独立的 702 × 936 点（1404 × 1872 像素）虚拟屏，用
 
 ## 当前状态
 
-可以日常使用，只在一台设备上测过。2.3.1 在作者的平板上通过了实机验收：
+可以日常使用。在作者的平板和 Mac 上实测：
 
 - 登录后自动启动菜单栏应用，只运行一个实例，重启后授权保留。
 - 拔线重插、Mac 睡眠唤醒，以及**关闭** USB 调试和 Wi-Fi 后的三次拔插，都能自动恢复，无需手动操作。
 - 在 PDF 阅读器和 calibre 中单指点击、滚动、翻页和长按拖动。
-
-已知限制见[下文](#已知限制)。
 
 ## 工作原理
 
@@ -50,7 +48,7 @@ flowchart LR
 
 ## 构建与安装
 
-在仓库根目录运行：
+先用 Android Studio 的 SDK Manager 或 `sdkmanager "platforms;android-23" "build-tools;35.0.0"` 把 Platform 23 和 Build Tools 35.0.0 安装到 `~/Library/Android/sdk`，然后在仓库根目录运行：
 
 ```sh
 brew install libusb openjdk@17
@@ -58,19 +56,20 @@ brew install --cask android-platform-tools
 export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
 export ANDROID_JAR="$HOME/Library/Android/sdk/platforms/android-23/android.jar"
 export BUILD_TOOLS="$HOME/Library/Android/sdk/build-tools/35.0.0"
-export OUT=/private/tmp/eink-m1
+export OUT="$HOME/.notep-build"
+umask 077
 bash poc/video/tests/run.sh
 bash poc/video/build.sh
 ```
 
-Platform 23 和 Build Tools 35.0.0 用 Android Studio 的 SDK Manager 或 `sdkmanager "platforms;android-23" "build-tools;35.0.0"` 安装到 `~/Library/Android/sdk`。构建产物 `NoteP.app` 和 `video.apk` 输出到 `$OUT`。
+构建产物 `NoteP.app` 和 `video.apk` 输出到 `$OUT`。钥匙串里有多个代码签名证书时，先把 `NOTEP_SIGN_IDENTITY` 设为目标证书的 SHA-1。
 
-1. 把 `$OUT/NoteP.app` 复制到 `~/Applications/` 并打开，按提示允许**屏幕录制**和**辅助功能**。
-2. 在平板上临时打开 USB 调试，运行 `adb install -r $OUT/video.apk`。
-3. 接上平板，在菜单中选择 **信任 NoteP …**，并在平板上允许 USB 配件。
+1. 把 `$OUT/NoteP.app` 复制到 `~/Applications/` 并打开。在菜单中选择 **请求屏幕录制和设备控制权限…**，允许屏幕录制和辅助功能，然后退出并重新打开 NoteP。
+2. 在平板上打开 USB 调试并接上数据线，在平板上允许调试授权，再运行 `adb install -r $OUT/video.apk`。
+3. 在菜单中选择 **信任 NoteP …**，并在平板上允许 USB 配件。
 4. 可选：在菜单中打开 **登录时打开**。之后可以关闭 USB 调试。
 
-**请保管好 APK 签名密钥。** 首次构建时 `build.sh` 会生成 `$OUT/video.p12`，换了密钥签名的 APK 无法覆盖安装已有应用。请把它备份到仓库外，`/private/tmp` 重启后会被清空。构建、签名和诊断细节见 [poc/video/README.md](poc/video/README.md)。
+**请保管好 APK 签名密钥。** 首次构建时 `build.sh` 会生成 `$OUT/video.p12`，换了密钥签名的 APK 无法覆盖安装已有应用。请把它备份到仓库外。构建、签名和诊断细节见 [poc/video/README.md](poc/video/README.md)。
 
 ## 使用方法
 
@@ -87,7 +86,7 @@ Platform 23 和 Build Tools 35.0.0 用 Android Studio 的 SDK Manager 或 `sdkma
 
 ## 已知限制
 
-- 只在一台 BOOX Note Plus 和一台 Mac 上测试过。
+- 仅在一台 BOOX Note Plus 和一台 Mac 上测试过。
 - 用到 macOS 私有接口 `CGVirtualDisplay` 和文石未公开的刷新接口，系统或固件升级后可能失效。
 - Mac 睡眠时拔线，曾出现一次平板整机重启，插回后自动恢复，原因未明。
 - NoteP 运行时把平板切到 MTP，Mac 会把它切回视频模式。
@@ -104,9 +103,7 @@ Platform 23 和 Build Tools 35.0.0 用 Android Studio 的 SDK Manager 或 `sdkma
 | `_bmad-output/` | 规格、验收记录、架构和调研，用 [BMAD Method](https://github.com/bmad-code-org/BMAD-METHOD) 编写 |
 | `_bmad/`、`.claude/`、`.agent/`、`AGENTS.md` | 开发本项目时使用的 AI 代理配置 |
 
-## 背景
-
-作者先试过现成方案：spacedesk 通过 Wi-Fi 在横屏下可用，但强制竖屏后画面被压缩、触控错位；一款浏览器方案退回 MJPEG 后让平板负载过高；HDMI 采集卡需要平板做 USB 主机。USB AOA 由 Mac 做主机，无需改动平板固件。
+## 致谢
 
 虚拟屏思路参考了 [Spanly](https://github.com/caigenix/spanly)（GPL-3.0），并借用了其公开协议中的部分消息帧格式，未包含 Spanly 的代码。[Screenlet](https://github.com/DavideLoconte/Screenlet-macos)（MIT）作为参考。
 
@@ -116,4 +113,4 @@ Platform 23 和 Build Tools 35.0.0 用 Android Studio 的 SDK Manager 或 `sdkma
 
 ## 许可证
 
-[Apache License 2.0](LICENSE)。`_bmad/` 下随附的 BMAD 文件保留其 [MIT 许可证](_bmad/LICENSE)。
+[Apache License 2.0](LICENSE)。`_bmad/` 下随附的 BMAD 文件保留其 [MIT 许可证](_bmad/LICENSE)。Mac 端连接进程静态链接 [libusb](https://github.com/libusb/libusb)（LGPL-2.1-or-later），如分发构建好的 `NoteP.app`，请遵守 libusb 的许可条款。

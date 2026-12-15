@@ -243,6 +243,39 @@ static void encode(void *ctx,void *ref,OSStatus status,VTEncodeInfoFlags flags,C
     CFRetain(sample);
     *(CMSampleBufferRef*)ref=sample;
 }
+// Retry before assigning a wire ID. A rejected picture may have become an
+// encoder reference, so the replacement must start a fresh prediction chain.
+static CMSampleBufferRef picture(VTCompressionSessionRef session,CVPixelBufferRef pixel,
+        int64_t tick,int hz,bool force,bool qualityMode,int *retries) {
+    static const double levels[]={.90,.60,.35,.18,.0};
+    for(int i=0;i<(int)(sizeof levels/sizeof levels[0]);i++) {
+        if(i) {
+            (*retries)++;
+            check(VTSessionSetProperty(session,kVTCompressionPropertyKey_Quality,
+                  (CFNumberRef)@(levels[i])),"reduce frame size");
+        }
+        CMSampleBufferRef sample=NULL;
+        CFDictionaryRef options=(force || i) ?
+            (CFDictionaryRef)@{(id)kVTEncodeFrameOptionKey_ForceKeyFrame:@YES} : NULL;
+        check(VTCompressionSessionEncodeFrame(session,pixel,CMTimeMake(tick,hz),
+              CMTimeMake(1,hz),options,&sample,NULL),"encode frame");
+        check(VTCompressionSessionCompleteFrames(session,kCMTimeInvalid),"flush");
+        check(!sample,"missing sample");
+        if(!qualityMode || CMSampleBufferGetTotalSampleSize(sample)<=MAX_ACCESS_UNIT) {
+            if(i) {
+                CFArrayRef attrs=CMSampleBufferGetSampleAttachmentsArray(sample,true);
+                check(CFDictionaryContainsKey(CFArrayGetValueAtIndex(attrs,0),
+                      kCMSampleAttachmentKey_NotSync),"replacement frame not independently decodable");
+                check(VTSessionSetProperty(session,kVTCompressionPropertyKey_Quality,
+                      (CFNumberRef)@(levels[0])),"restore quality");
+            }
+            return sample;
+        }
+        CFRelease(sample);
+    }
+    deny(RETRY,"Picture exceeds the tablet frame limit at minimum quality");
+    return NULL;
+}
 static void sendFrame(CMSampleBufferRef sample,int idNum,bool refresh,enum Change change,FILE *file) {
     static const uint8_t prefix[]={0,0,0,1};
     CFArrayRef attrs=CMSampleBufferGetSampleAttachmentsArray(sample,true);
@@ -349,13 +382,18 @@ int main(int argc,char **argv) {
     NSDictionary *spec=@{(id)kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder:@YES};
     check(VTCompressionSessionCreate(NULL,width,height,kCMVideoCodecType_H264,(CFDictionaryRef)spec,
           NULL,NULL,encode,NULL,&session),"VideoToolbox");
+    bool qualityMode=desktop && !getenv("NOTEP_LEGACY_RATE");
     NSDictionary *props=@{(id)kVTCompressionPropertyKey_RealTime:@YES,
         (id)kVTCompressionPropertyKey_AllowFrameReordering:@NO,
         (id)kVTCompressionPropertyKey_MaxKeyFrameInterval:@10,
         (id)kVTCompressionPropertyKey_ExpectedFrameRate:@10,
-        (id)kVTCompressionPropertyKey_AverageBitRate:desktop ? @6000000 : @2000000,
         (id)kVTCompressionPropertyKey_ProfileLevel:(id)kVTProfileLevel_H264_Baseline_AutoLevel};
     check(VTSessionSetProperties(session,(CFDictionaryRef)props),"encoder settings");
+    if(qualityMode && VTSessionSetProperty(session,kVTCompressionPropertyKey_Quality,
+                                          (CFNumberRef)@0.90)) qualityMode=false;
+    if(!qualityMode) check(VTSessionSetProperty(session,kVTCompressionPropertyKey_AverageBitRate,
+                       (CFNumberRef)(desktop ? @6000000 : @2000000)),"video bitrate");
+    if(desktop) printf("Desktop quality: %s\n",qualityMode ? "0.90" : "6 Mbps");
     CVPixelBufferRef pixel=NULL;
     NSDictionary *opts=@{(id)kCVPixelBufferIOSurfacePropertiesKey:@{}};
     if(!desktop) check(CVPixelBufferCreate(NULL,width,height,kCVPixelFormatType_32BGRA,(CFDictionaryRef)opts,&pixel),"pixel buffer");
@@ -373,33 +411,36 @@ int main(int argc,char **argv) {
     TouchPoint lastPointer={-1,-1};
     int pointerUpdates=0;
     bool trace=desktop && getenv("NOTEP_TRACE")!=NULL;
-    int64_t ticks=seconds*fps;
+    int hz=desktop ? fps*2 : fps;
+    int retries=0, extra=0;
+    int64_t ticks=seconds*hz;
     for(int64_t tick=0;daily || tick<ticks || (desktop && sent>acked);tick++) @autoreleasepool {
-        if(trace && tick && tick%fps==0)
-            printf("second=%lld frames=%d ack=%d idle=%d skipped=%d followups=%d\n",
-                   tick/fps,sent,acked,stats.suppressed,stats.skipped,stats.followUps);
+        if(trace && tick && tick%hz==0)
+            printf("second=%lld frames=%d ack=%d idle=%d skipped=%d followups=%d extra=%d retries=%d\n",
+                   tick/hz,sent,acked,stats.suppressed,stats.skipped,stats.followUps,extra,retries);
         checkStop();
         if(interactive) {
             checkControl(now());
-            if(tick%fps==0 && !canControl()) deny(ACCESS,"Accessibility permission revoked");
+            if(tick%hz==0 && !canControl()) deny(ACCESS,"Accessibility permission revoked");
         }
-        if(desktop && tick%fps==0 && !CGPreflightScreenCaptureAccess()) deny(ACCESS,"Screen permission revoked");
+        if(desktop && tick%hz==0 && !CGPreflightScreenCaptureAccess()) deny(ACCESS,"Screen permission revoked");
         bool draining=!daily && tick>=ticks;
         bool late=false;
         if(!file) {
-            double wait=start+tick/(double)fps-now();
+            double wait=start+tick/(double)hz-now();
             // Poll during idle, too. Each cycle has a time and packet budget.
             for(int i=0;i<64 && wait>0 && pollInput(desktop,sent,acked);i++) {
                 if(!receiveMessage(MAX(1,(int)(wait*1000)))) break;
-                wait=start+tick/(double)fps-now();
+                wait=start+tick/(double)hz-now();
             }
-            wait=start+tick/(double)fps-now();
+            wait=start+tick/(double)hz-now();
             if(wait>0) usleep((useconds_t)(wait*1e6));
             if(pollInput(desktop,sent,acked) && wait<=0) receiveMessage(1);
             if(desktop && now()-lastPeer>5) deny(RETRY,"Tablet heartbeat timeout");
             late=wait< -0.1;
         }
         int pending=file ? 0 : sent-acked;
+        if(desktop && !draining && !sampleDesktop(tick,draggingSelection(),pending)) continue;
         double sampled=now();
         enum Change change=draining ? SAME : CHANGED;
         CVPixelBufferRef next=NULL;
@@ -434,19 +475,14 @@ int main(int argc,char **argv) {
         if(draining) next=CVPixelBufferRetain(pixel);
         // Leave a slot after the IDR. RK3288 may wait for the next input before output.
         bool recover=!file && pending==2;
-        CFDictionaryRef options=recover ?
-            (CFDictionaryRef)@{(id)kVTEncodeFrameOptionKey_ForceKeyFrame:@YES} : NULL;
         sent++;
         times[sent%8]=sampled;
         if(desktop) {
             CVPixelBufferRelease(pixel);
             pixel=next;
         } else draw(pixel,sent);
-        CMSampleBufferRef sample=NULL;
-        check(VTCompressionSessionEncodeFrame(session,pixel,CMTimeMake(tick,fps),CMTimeMake(1,fps),
-              options,&sample,NULL),"encode frame");
-        check(VTCompressionSessionCompleteFrames(session,kCMTimeInvalid),"flush");
-        check(!sample,"missing sample");
+        CMSampleBufferRef sample=picture(session,pixel,tick,hz,recover,qualityMode,&retries);
+        if(desktop && tick%2 && action==CONTENT) extra++;
         sendFrame(sample,sent,refresh,change,file);
         transmitted=sent;
         stats.lastWrite=now();
@@ -459,7 +495,8 @@ int main(int argc,char **argv) {
         while(acked<sent) check(!receiveMessage(4000),"final ACK");
         cancelControl();
         message(32,NULL,0);
-        if(desktop) printf("localPointer=%d pointerUpdates=%d\n",localPointer,pointerUpdates);
+        if(desktop) printf("localPointer=%d pointerUpdates=%d extra=%d retries=%d\n",
+                           localPointer,pointerUpdates,extra,retries);
         printf("sent=%d decoded=%d unconfirmed=%d skipped=%d suppressed=%d followups=%d nops=%d fps=%.2f mean=%.1fms peak=%.1fms\n",
                sent,received,sent-received,stats.skipped,stats.suppressed,stats.followUps,stats.nops,received/(now()-start),totalMs/MAX(1,received),peakMs);
         libusb_release_interface(usb,0); libusb_close(usb); libusb_exit(NULL);

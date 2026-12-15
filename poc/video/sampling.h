@@ -8,6 +8,14 @@
 // test patterns or decoder follow-ups, which must not arm a refresh.
 enum Change { SAME=0, CHANGED=2, MINOR=8 };
 
+// Allow a halfway sample only when the reader is dragging. Avoid building
+// a queue of obsolete selection positions when the decoder is already busy.
+static inline bool sampleDesktop(int64_t tick,bool dragging,int pending) {
+    return tick%2==0 || (dragging && pending<2);
+}
+
+enum { MAX_ACCESS_UNIT=1024*1024 };
+
 static inline enum Change compareBGRA(const uint8_t *before, size_t oldStride,
                                     const uint8_t *after, size_t stride,
                                     size_t width, size_t height) {

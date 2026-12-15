@@ -135,7 +135,7 @@ void startDesktop(bool localPointer) {
         SCContentFilter *filter=[[SCContentFilter alloc] initWithDisplay:screen excludingWindows:@[]];
         [screen release];
         SCStreamConfiguration *cfg=[SCStreamConfiguration new];
-        cfg.width=1404; cfg.height=1872; cfg.minimumFrameInterval=CMTimeMake(1,10);
+        cfg.width=1404; cfg.height=1872; cfg.minimumFrameInterval=CMTimeMake(1,20);
         cfg.pixelFormat=kCVPixelFormatType_32BGRA;
         cfg.queueDepth=3; cfg.showsCursor=!localPointer; cfg.capturesAudio=NO;
         frames=dispatch_queue_create("local.notep.frames",DISPATCH_QUEUE_SERIAL);
@@ -201,6 +201,7 @@ static GestureState gestureState;
 static CGPoint startPoint,lastDrag;
 static bool pressed, scrolling, reporting, refused;
 static int clickCount=1;
+bool draggingSelection(void) { return pressed && gestureState.state==DRAGGING; }
 void enableControlReporting(void) { reporting=true; }
 static void targetStatus(bool ok) {
     if(refused==!ok) return;

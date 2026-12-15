@@ -3,6 +3,13 @@
 #include <stdio.h>
 
 int main(void) {
+    int ordinary=0,drag=0,congested=0;
+    for(int i=0;i<20;i++){
+        ordinary+=sampleDesktop(i,false,0);
+        drag+=sampleDesktop(i,true,1);
+        congested+=sampleDesktop(i,true,2);
+    }
+    assert(ordinary==10 && drag==20 && congested==10);
     uint8_t old[100][404]={0}, current[100][408]={0};
     old[0][400]=17;
     current[99][407]=9;

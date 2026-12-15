@@ -11,6 +11,7 @@ void stopDesktop(void);
 
 bool canControl(void);
 void checkControl(double now);
+bool draggingSelection(void);
 void cancelControl(void);
 void control(Input input,double now);
 void enableControlReporting(void);

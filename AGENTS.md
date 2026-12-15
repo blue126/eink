@@ -34,31 +34,42 @@ Interactive installers must be run by the user in a regular terminal. Never run 
 Add durable project-specific commands, architecture constraints, and validation requirements below this heading.
 
 <!-- bmad:context -->
-<!-- Verified 2026-12-14 against the uncommitted working tree (no HEAD yet). Managed by bmad-project-context. Refresh replaces this block. Keep manual rules outside it. -->
+<!-- Verified 2026-12-15 against feddf93. Managed by bmad-project-context; edits inside this block are replaced on refresh. Keep anything you want preserved outside the markers. -->
 
 ## eink · NoteP 有线副屏
 
-Mac 负责供电和 USB AOA 主机，NoteP 使用 USB 2.0 High-Speed、RK3288、32 位 ARMv7、Android 6.0.1 / API 23。Mac 用 VideoToolbox 编码 H.264 Baseline，无 B 帧，NoteP 用 MediaCodec 硬解到 SurfaceView。技术选型和备选方案见 README.md，残影优化规格位于 _bmad-output/specs/spec-notep-refresh/。
+Mac 负责供电和 USB AOA 主机，NoteP 使用 USB 2.0 High-Speed、RK3288、32 位 ARMv7、Android 6.0.1 / API 23。Mac 用 VideoToolbox 编码 H.264 Baseline，无 B 帧，NoteP 用 MediaCodec 硬解到 SurfaceView。Mac 端代码在 `poc/video/*.m`、`*.h`，平板端在 `poc/video/*.java`。规格与验收在 `_bmad-output/specs/`，跨端不变量见架构骨架 AD-1 至 AD-13。
 
-## 开发入口
+## Policy
 
-- 排查 USB 时先读 poc/aoa/README.md，保留 M0 双向 40/40 校验基准。在干净副本重建，避免覆盖随附 APK。
-- 修改视频链路前读 poc/video/README.md。配套修改 host.m 和 Main.java，当前只采用 Spanly 协议子集。Screenlet 仅作参考。
-- 修改桌面采集时检查 poc/video/desktop.m。只用 ScreenCaptureKit 捕获新建的独立副屏。macOS 升级后复测非公开 CGVirtualDisplay 接口。
-- 修改刷新策略前读 _bmad-output/specs/spec-notep-refresh/ 下的 SPEC.md 和 verification.md。用实体屏同页对照判断残影。
+- 改消息格式或 AOA 身份时，同一次改动同时改 `host.m`、`Wire.java`、`Output.java`、`Main.java` 和 `poc/video/README.md` 消息表，同时升 `Info.plist` 与 `AndroidManifest.xml` 版本，两端一起安装（AD-4）。
+- 保持日常显示独立于 Root、ADB 和 Wi-Fi。ADB 只用于安装和采样（AD-8）。
 
-## 运行与验收
+## Where things are
 
-- 从仓库根运行 `bash poc/video/build.sh`。使用 Xcode、Homebrew libusb、JDK 17、Android 23 和 Build Tools 35.0.0。保留输出目录的调试签名供覆盖安装。
+- 改跨端行为前读 `_bmad-output/planning-artifacts/architecture/architecture-eink-2026-12-15/ARCHITECTURE-SPINE.md`，改动按 AD 编号引用。
+- 修改视频链路前读 `poc/video/README.md`。只采用 Spanly 协议子集，不引入其代码；Screenlet 仅作参考。
+- 修改桌面采集时检查 `poc/video/desktop.m`。只用 ScreenCaptureKit 捕获新建的独立副屏。macOS 升级后复测非公开 `CGVirtualDisplay` 接口。
+- 修改刷新策略前读 `_bmad-output/specs/spec-notep-refresh/` 下的 SPEC.md 和 verification.md。用实体屏同页对照判断残影。
+- 排查 USB 时先读 `poc/aoa/README.md`，保留 M0 双向 40/40 校验基准。在干净副本重建，重建会生成新的测试签名。
+- 暂缓问题记在 `_bmad-output/implementation-artifacts/deferred-work.md`，改到相关代码时先查。
+
+## Running and verifying
+
+- 从仓库根运行 `bash poc/video/build.sh`，使用 Xcode、Homebrew libusb、JDK 17、Android 23 和 Build Tools 35.0.0，环境变量见 `poc/video/README.md`“工具与命令”。保留输出目录的签名密钥供覆盖安装。
+- `bash poc/video/tests/run.sh` 前先设 `JAVA_HOME`；未设时脚本去找 `$OUT/jdk`，通常不存在。
 - 在构建输出目录用 `./video listen 300 1404` 验收原生测试图，`./video listen 300 desktop` 验收桌面。MTP 模式将 `listen` 改为 `start`。省略最后一项默认宽度为 768。
-- 对照 M1 原生 5 分钟基线：目标 10 fps，实测 9.93 fps，2979 帧全部确认，另跳过 21 个时隙。平均回执 55.2 ms 只计至提交显示后的回程，物理刷新延迟另测。
-- 对照 M2 的窗口 179/179 和 PDF 98/98 回执。正常退出后窗口已回收，物理拔线恢复、触控及关闭 USB 调试后的日常运行仍待验证。
+- 回归对照 `poc/video/README.md` 的 M1/M2 基线和 2.3 验收记录；实测结果写回该 README 和对应实施记录。
 
-## 跨端约束与已知问题
+## Conventions that differ from defaults
 
-- 保持日常显示独立于 Root、ADB 和 Wi-Fi。ADB 可用于安装和采样。
 - 区分 702 × 936 逻辑点与 1404 × 1872 像素。映射坐标时使用实际副屏原点，覆盖负坐标。
-- USB 单次写入最多 16383 字节，避开 512 的整数倍。按消息长度重组，Android 6 配件读取避开会触发 EINVAL 的 FIONREAD。
+- USB 单次写入最多 16383 字节，避开 512 的整数倍；Mac 发出的 10 字节写入只能是挑战。按消息长度重组，Android 6 配件读取避开会触发 EINVAL 的 FIONREAD。
 - 丢帧恢复时为关键帧的下一帧保留空间。四帧窗口内已有两帧未确认时强制发关键帧，等到最后一个空位曾导致回执超时。
+
+## Known pitfalls
+
+- NoteP.app 运行时不要另起 `./video`，桌面锁会报 BUSY；先从菜单退出 NoteP。
+- 关闭 USB 调试后拿不到平板 logcat。需要精确计时时先开调试，并在记录中注明当时是否开着 adb。
 
 <!-- /bmad:context -->

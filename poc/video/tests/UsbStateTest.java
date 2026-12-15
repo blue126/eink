@@ -12,6 +12,9 @@ public final class UsbStateTest {
         expect(UsbState.accessoryReady(true,true,false,true),false,"unconfigured accessory");
         expect(UsbState.accessoryReady(true,false,true,true),false,"disconnected");
         expect(UsbState.accessoryReady(true,false,false,false),false,"empty state");
+        expect(UsbState.waiting(true,false)==UsbState.UNPLUGGED,true,"cable out");
+        expect(UsbState.waiting(true,true)==UsbState.WAITING,true,"MTP or switching");
+        expect(UsbState.waiting(false,false)==UsbState.WAITING,true,"no sticky state");
         System.out.println("UsbStateTest ok");
     }
 }

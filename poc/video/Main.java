@@ -106,12 +106,12 @@ public class Main extends Activity implements SurfaceHolder.Callback {
                     close();
                     retryDelay=500;
                     retryAfter=0;
-                    show("等待 Mac 启动 USB 视频");
+                    showWaiting(i);
                 }
             } else if (UsbManager.ACTION_USB_ACCESSORY_DETACHED.equals(i.getAction())) {
                 asked = false;
                 close();
-                show("USB 已断开");
+                show(UsbState.UNPLUGGED);
             } else if(i.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED,false)) probe(false);
             else show("USB 授权被拒绝");
         }
@@ -193,6 +193,9 @@ public class Main extends Activity implements SurfaceHolder.Callback {
             reopen("USB 配件已变化，请检查连接和授权");
         }
     }
+    void showWaiting(Intent state) {
+        show(UsbState.waiting(state!=null,state!=null && state.getBooleanExtra("connected",false)));
+    }
     static boolean accessoryReady(Intent state) {
         return UsbState.accessoryReady(state!=null,
             state!=null && state.getBooleanExtra("connected",false),
@@ -200,12 +203,13 @@ public class Main extends Activity implements SurfaceHolder.Callback {
             state!=null && state.getBooleanExtra("accessory",false));
     }
     void open(boolean retry) {
-        if(!accessoryReady(registerReceiver(null,new IntentFilter(USB_STATE)))) {
-            show("等待 Mac 启动 USB 视频");
+        Intent state=registerReceiver(null,new IntentFilter(USB_STATE));
+        if(!accessoryReady(state)) {
+            showWaiting(state);
             return;
         }
         UsbAccessory[] list=manager.getAccessoryList();
-        if (list==null || list.length==0) { show("等待 Mac 启动 USB 视频"); return; }
+        if (list==null || list.length==0) { show(UsbState.WAITING); return; }
         if(list.length!=1) { show("请只连接一个 Mac 配件"); return; }
         UsbAccessory a=list[0];
         if (!"NoteP Lab".equals(a.getManufacturer()) ||

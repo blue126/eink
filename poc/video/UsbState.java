@@ -11,4 +11,13 @@ final class UsbState {
     static boolean accessoryReady(boolean present,boolean connected,boolean configured,boolean accessory) {
         return !present || (connected && configured && accessory);
     }
+
+    static final String UNPLUGGED="USB 已断开，请插入数据线";
+    static final String WAITING="等待 Mac 启动 USB 视频";
+
+    // A cable that is still attached waits for the Mac. Only a sticky state
+    // that explicitly reports no host means the cable itself is out.
+    static String waiting(boolean present,boolean connected) {
+        return present && !connected ? UNPLUGGED : WAITING;
+    }
 }

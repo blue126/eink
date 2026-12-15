@@ -404,7 +404,7 @@ int main(int argc,char **argv) {
     bool refresh=regalEnabled(desktop,mode);
     if(desktop) printf("Supplemental refresh: %s\n",refresh ? "REGAL" : "off");
     if(!desktop) draw(pixel,0); // Warm the font cache before starting the frame clock.
-    if(daily) puts("Daily session active, no timer");
+    if(daily) puts("Daily session active, no timer; 10 Hz reading, up to 20 Hz during drag");
     else printf("%dx%d %d fps for %d s\n",width,height,fps,seconds);
     double start=now(); lastPeer=start;
     Sampling stats={0};

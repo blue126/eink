@@ -2,7 +2,7 @@
 
 ## M3、M4 · 日常连接
 
-在同一台 Mac 上构建下面的 `NoteP.app` 和 `video.apk`。两端协议已升级，请一起更新。应用使用 macOS 13 起提供的登录项接口，需在本机编译，虚拟屏接口仍需随系统升级复测。构建脚本将 libusb 静态链接到视频进程，并对应用做本地临时签名。重新构建、移动或替换应用后，系统可能要求再次授权。
+在同一台 Mac 上构建下面的 `NoteP.app` 和 `video.apk`。两端协议已升级，请一起更新。应用使用 macOS 13 起提供的登录项接口，需在本机编译，虚拟屏接口仍需随系统升级复测。构建脚本将 libusb 静态链接到视频进程。首次从临时签名切换到固定证书时，请为新身份授权一次。
 
 1. 将 `$OUT/NoteP.app` 复制到“应用程序”，从固定位置打开。菜单栏的 **NoteP** 显示当前状态。选择“请求屏幕录制和设备控制权限…”，按系统提示在“隐私与安全性”中允许 NoteP，再退出并重新打开。实测 macOS 27.2.1 英文界面使用 **Screen & System Audio Recording** 和 **Device Control and Data Access** 两个入口。其他版本若列出 **Accessibility**，在该项授权辅助功能。若更新后开关已打开但菜单仍显示未生效，先移除对应的旧 NoteP 条目。若缺少 NoteP，点“＋”，按 ⌘⇧G 输入实际安装路径（如 `~/Applications/NoteP.app`）再添加。屏幕录制用于采集新建的独立副屏，辅助功能用于定位窗口和发送手势。命令行工具的授权可能单独归属于终端。计时桌面诊断还需匹配菜单中已确认的设备。缺少辅助功能权限或设备尚未确认时，命令行仅显示视频，缺少屏幕录制权限时停止。
 2. 在 NoteP 上安装 `video.apk`，可在文件管理器打开安装包，或首次用 `adb -d install -r "$OUT/video.apk"`。只连接这一台 NoteP。首次在菜单中选择“信任 NoteP …”，平板弹窗中选择 **NoteP Video** 并允许访问配件。如系统提供“默认使用”，可选择它。首次已在配件模式但没有弹窗时，打开一次 NoteP Video。USB 授权遭拒后，轻点平板提示页重试。
@@ -91,6 +91,16 @@ Mac 在普通 USB 和配件模式下均核对产品名、序列号，切换时�
 这套原型用 Mac 生成测试图，经过 VideoToolbox、USB 配件通道和 NoteP 的 MediaCodec，显示到竖屏 SurfaceView。测试图的帧号每帧递增，黑点每 10 秒转一圈。四角标记用来检查裁切，圆形用来检查比例，三行文字用来比较可读性。
 
 ## 构建
+
+### Mac 固定签名
+
+首次构建需要钥匙串中有可用的 Apple Development 或 Developer ID Application 代码签名证书及对应私钥。仅有一张时自动选用。多张时用 `security find-identity -v -p codesigning` 查看，设置 `NOTEP_SIGN_IDENTITY` 为选定证书的 40 位 SHA-1 指纹。私钥始终留在钥匙串。
+
+后续构建默认复用 `~/Applications/NoteP.app` 的签名证书，该位置没有应用时检查 `/Applications/NoteP.app`。主应用和视频进程分别保持 `local.notep.desktop` 和 `local.notep.desktop.video`。构建会双向验证新旧版本的[签名身份要求](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements/)，不兼容时停止。证书续期后可显式指定新指纹并通过同样的检查。请在原位置更新。系统重置隐私授权或更换签名身份仍可能要求重新授权。
+
+2026-12-15 在同一台 Mac 上完成固定签名 2.0 到 2.1 的原位升级。主程序和视频进程的代码哈希均发生变化，两个版本通过双向身份检查。升级后未重新授权，菜单恢复“已连接，可触控”，平板确认收到首帧。尚未验证证书续期后的升级。
+
+### 工具与命令
 
 Mac 需要 Xcode、Homebrew libusb、JDK 17、Android SDK Platform 23 和 Build Tools 35.0.0。真机安装和采集日志需要 adb。以下命令从仓库根目录运行。
 

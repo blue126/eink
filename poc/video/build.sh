@@ -9,20 +9,21 @@ usb=$(brew --prefix libusb)
 clang -Wall -O2 -I"$usb/include/libusb-1.0" -L"$usb/lib" "$src/host.m" "$src/desktop.m" -framework ApplicationServices -framework AppKit -framework ScreenCaptureKit "$usb/lib/libusb-1.0.a" -framework IOKit -framework Security \
   -framework Foundation -framework CoreGraphics -framework CoreText -framework VideoToolbox \
   -framework CoreMedia -framework CoreVideo -o video
-app="$PWD/NoteP.app"
+work=$(mktemp -d "$PWD/build.XXXXXX")
+app="$work/NoteP.app"
 mkdir -p "$app/Contents/MacOS"
 cp "$src/Info.plist" "$app/Contents/"
 plutil -lint "$app/Contents/Info.plist"
 cp video "$app/Contents/MacOS/video"
 clang -fobjc-arc -Wall -O2 "$src/app.m" -framework AppKit \
   -framework ApplicationServices -framework ServiceManagement -o "$app/Contents/MacOS/NoteP"
-codesign --force --sign - --identifier local.notep.desktop.video "$app/Contents/MacOS/video"
-codesign --force --sign - "$app"
-codesign --verify --deep --strict --verbose=2 "$app"
+bash "$src/sign-mac.sh" "$app"
+cp "$app/Contents/MacOS/video" video
+if [ -e NoteP.app ]; then mv NoteP.app "$work/previous.app"; fi
+mv "$app" NoteP.app
 export JAVA_HOME=${JAVA_HOME:-"$PWD/jdk/Contents/Home"}
 export PATH="$JAVA_HOME/bin:${BUILD_TOOLS:-$PWD/android-15}:$PATH"
 jar=${ANDROID_JAR:-$PWD/android-6.0/android.jar}
-work=$(mktemp -d "$PWD/build.XXXXXX")
 cd "$work"
 mkdir classes dex
 aapt2 compile --dir "$src/res" -o resources.zip

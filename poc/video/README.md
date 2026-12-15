@@ -164,7 +164,23 @@ ffprobe -v error -count_frames -show_entries stream=width,height,profile,has_b_f
 
 [Spanly 桌面端](https://github.com/caigenix/spanly)支持虚拟屏和触控，M2 已参考其虚拟屏方案。[安装说明](https://github.com/caigenix/spanly/blob/main/docs/install.md)要求设备端另装客户端，尚未验证该客户端对 Android 6、ARMv7 的支持。M1 使用独立的 API 23 接收端，便于固定分辨率、观测解码器和逐帧计时。
 
-消息沿用 [Spanly 公开协议](https://github.com/caigenix/spanly/blob/main/docs/PROTOCOL.md)中的大端头和 HELLO、SIZE、CONFIG、FRAME、ACK、STREAM_STOP。配件标识、握手范围和支持的尺寸限定在本实验，两端应配套使用。未实现完整的 Spanly 配对和控制流程。
+消息头沿用 [Spanly 公开协议](https://github.com/caigenix/spanly/blob/main/docs/PROTOCOL.md)的大端格式：`0x5a`、类型、4 字节长度，再接负载。类型编号与 Spanly 部分重合，但 HELLO、ACK、SIZE 的负载已扩展，另增 13–16 号消息，不再与 Spanly 客户端兼容。两端必须配套更新。负载字段均为 32 位大端整数，FRAME 除外。
+
+| 类型 | 方向 | 负载 |
+|---|---|---|
+| 0 保活 | Mac → NoteP | 空，NoteP 回 15 |
+| 1 SIZE | Mac → NoteP | 宽、高、模式（1 = 1404 桌面触控，0 = 只显示） |
+| 2 CONFIG | Mac → NoteP | H.264 SPS/PPS，最多 4096 字节 |
+| 3 FRAME | Mac → NoteP | 1 字节标志、4 字节帧号、Annex B 码流 |
+| 11 HELLO | NoteP → Mac | 1404、1872、dpi、0、1404、1872、20、`NPT2`、会话号、能力位（位 0：独立光标层） |
+| 12 ACK | NoteP → Mac | 会话号、帧号 |
+| 13 挑战 | Mac → NoteP | 非零随机会话号，单独占一次 10 字节写入 |
+| 14 触控 | NoteP → Mac | 会话号、序号、动作、x、y、按下后毫秒数 |
+| 15 存活 | NoteP → Mac | 会话号 |
+| 16 光标 | Mac → NoteP | x、y 像素坐标，(-1, -1) 隐藏 |
+| 32 STOP | Mac → NoteP | 空 |
+
+配件标识、握手范围和支持的尺寸限定在本实验。未实现完整的 Spanly 配对和控制流程。
 
 每个 USB 写入最多 16383 字节，避开 512 的整数倍。单次 10 字节写入保留给握手，截断帧中也能重新同步。接收端用 16 KiB 缓冲区和消息长度重组，单帧上限 1 MiB。Android 6 的配件文件描述符拒绝 FIONREAD，因此读取器避免查询底层可读字节数。主机最多保留 4 帧未确认，积压时跳过新的采样时隙。每 10 个编码帧至少一个关键帧，存在两帧未确认时强制发关键帧，给后续帧留一个空位。接收端检测到帧号不连续时等待关键帧恢复。
 

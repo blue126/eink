@@ -64,8 +64,102 @@ public final class TouchTest {
         }
     }
 
+    // A failed write ends the current session once; one from a replaced
+    // session is ignored and the new HELLO still goes out.
+    private static void writeFailures() throws Exception {
+        int[] failed={0};
+        Output dead=new Output(new OutputStream() {
+            public void write(int b) { throw new AssertionError(); }
+            public void write(byte[] b) throws IOException { throw new IOException("gone"); }
+        },e -> ++failed[0]);
+        try {
+            dead.ready(41,200);
+            dead.start();
+            dead.join(2000);
+            assert !dead.isAlive() && failed[0]==1;
+        } finally {
+            dead.stopWriting();
+        }
+
+        CountDownLatch writing=new CountDownLatch(1), release=new CountDownLatch(1);
+        ArrayBlockingQueue<byte[]> written=new ArrayBlockingQueue<>(4);
+        int[] stale={0};
+        Output out=new Output(new OutputStream() {
+            boolean first=true;
+            public void write(int b) { throw new AssertionError(); }
+            public void write(byte[] b) throws IOException {
+                if(first) {
+                    first=false;
+                    writing.countDown();
+                    try { release.await(); } catch(InterruptedException e) { throw new IOException(e); }
+                    throw new IOException("old session");
+                }
+                written.add(b);
+            }
+        },e -> ++stale[0]);
+        try {
+            out.ready(41,200);
+            out.start();
+            assert writing.await(2,TimeUnit.SECONDS);
+            out.ready(42,200);
+            release.countDown();
+            byte[] hello=written.poll(2,TimeUnit.SECONDS);
+            assert hello!=null && hello[1]==11 && ByteBuffer.wrap(hello).getInt(38)==42;
+            assert stale[0]==0;
+        } finally {
+            out.stopWriting();
+            out.join(1000);
+        }
+    }
+
+    // A reopened descriptor may still hold old FRAME or STOP transfers.
+    // They are dropped without a reply until a fresh challenge arrives.
+    private static void staleTransfers() throws Exception {
+        byte[] frame=ByteBuffer.allocate(20).put((byte)90).put((byte)3).putInt(14).array();
+        byte[][] transfers={frame,packet(32),packet(13,50),packet(1,768,1024,0)};
+        ArrayBlockingQueue<byte[]> replies=new ArrayBlockingQueue<>(4);
+        Output out=new Output(new OutputStream() {
+            public void write(int b) { throw new AssertionError(); }
+            public void write(byte[] b) { replies.add(b); }
+        },e -> { throw new AssertionError(e); });
+        out.start();
+        Wire wire=new Wire(new InputStream() {
+            int i;
+            public int read() { throw new AssertionError(); }
+            public int read(byte[] b,int off,int len) throws IOException {
+                if(i==3) {
+                    byte[] reply;
+                    try { reply=replies.poll(2,TimeUnit.SECONDS); }
+                    catch(InterruptedException e) { throw new IOException(e); }
+                    assert reply!=null && ByteBuffer.wrap(reply).getInt(38)==50;
+                }
+                if(i>=transfers.length) throw new AssertionError("read past fixture");
+                byte[] bytes=transfers[i++];
+                System.arraycopy(bytes,0,b,off,bytes.length);
+                return bytes.length;
+            }
+        });
+        Throwable[] error={null};
+        Thread t=new Thread(() -> {
+            try { wire.negotiate(out,200,0); } catch(Throwable e) { error[0]=e; }
+        });
+        t.setDaemon(true);
+        try {
+            t.start();
+            t.join(3000);
+            assert !t.isAlive() : "negotiate did not finish";
+            if(error[0]!=null) throw new AssertionError(error[0]);
+            assert wire.epoch==50 && wire.width==768 && !wire.touch && replies.isEmpty();
+        } finally {
+            out.stopWriting();
+            out.join(1000);
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         reconnect();
+        writeFailures();
+        staleTransfers();
         List<Integer> actions=new ArrayList<>();
         Touch touch=new Touch((a,x,y,t) -> actions.add(a));
         // MotionEvent is relative to the fitted view, so margins are negative

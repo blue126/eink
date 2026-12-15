@@ -142,7 +142,9 @@
             CFRelease(release);
         }
     }
-    pendingID=nil;
+    // Keep a trust choice through a slow tablet permission prompt or retry;
+    // it is saved only after a matching VERIFIED line.
+    if(code!=TABLET && code!=RETRY) pendingID=nil;
     child=nil;
     if(quitting) { [NSApp replyToApplicationShouldTerminate:YES]; return; }
     if(state.stopping) {
@@ -240,7 +242,9 @@
             fclose(stream);
         }
         [task waitUntilExit];
-        dispatch_async(dispatch_get_main_queue(),^{ [self finished:task.terminationStatus]; });
+        // A signal number would collide with the Failure codes below.
+        int code=task.terminationReason==NSTaskTerminationReasonUncaughtSignal ? -1 : task.terminationStatus;
+        dispatch_async(dispatch_get_main_queue(),^{ [self finished:code]; });
     });
 }
 @end

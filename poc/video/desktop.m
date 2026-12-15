@@ -420,7 +420,9 @@ void control(Input input,double now) {
                 targetStatus(false); cancelControl(); return;
             }
             // A stationary hold on a button must not activate it on release.
-            if(!text && (input.action==HOLD || CGPointEqualToPoint(startPoint,p))) {
+            // UP only reports GRAB from a hold that stayed within the jitter
+            // threshold, so treat it as stationary even if p moved slightly.
+            if(!text && (input.action==HOLD || input.action==UP || CGPointEqualToPoint(startPoint,p))) {
                 gestureState.state=PENDING;
                 if(input.action==UP) cancelControl();
                 break;

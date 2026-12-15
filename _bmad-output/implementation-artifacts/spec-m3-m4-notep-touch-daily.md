@@ -5,11 +5,46 @@ created: '2026-12-15'
 baseline_revision: 8068a5a7a807dffc0d1b86b1e26dd410c21a53f6
 status: done
 review_loop_iteration: 0
-followup_review_recommended: true
+followup_review_recommended: false
 context:
   - '{project-root}/poc/video/README.md'
 warnings: [multiple-goals]
-deferred: []
+deferred:
+  - summary: >-
+      Synchronous Accessibility calls in desktop.m control() may stall USB reads during a long-press drag and overflow the tablet's 32-entry output queue.
+    evidence: |-
+      maybe-false. Record control() duration and any "USB 输出积压" status during hardware long-press drags on PDF and calibre.
+    location: >-
+      poc/video/desktop.m control(); poc/video/Output.java offer()
+    severity: medium (unverified)
+  - summary: >-
+      Automated tests cover only pure logic; login item, sleep/wake and physical replug with debugging and Wi-Fi off are still pending, and the no-debug replug is recorded as failed.
+    evidence: |-
+      README and verification.md list these rows as pending or failed. Settle with the planned hardware acceptance run.
+    location: >-
+      _bmad-output/specs/spec-notep-touch-daily/verification.md
+    severity: medium
+  - summary: >-
+      The accessory identity strings sent by host.m and checked by Main.open have no shared contract test.
+    evidence: |-
+      grep finds the strings only in host.m and Main.java. Extract shared constants and a pure matcher.
+    location: >-
+      poc/video/host.m setup(); poc/video/Main.java open()
+    severity: medium
+  - summary: >-
+      Tablet reconnect backoff and the 1.5 s post-EIO guard are untested, while README claims retry conditions are covered.
+    evidence: |-
+      No test references reopen, retryAfter or retryDelay on the Java side. Needs a scheduling abstraction like Refresh.Ui; narrow the README claim to the Mac side meanwhile.
+    location: >-
+      poc/video/Main.java reopen()/probe()/finishSession()
+    severity: medium
+  - summary: >-
+      The helper-to-menu stdout line protocol (HELD, RELEASED, VERIFIED, PAIR) has no round-trip test.
+    evidence: |-
+      No test references these strings. Move parsing into a pure header shared with the printer.
+    location: >-
+      poc/video/app.m line:; poc/video/desktop.m mouse()
+    severity: medium
 ---
 
 <intent-contract>
@@ -100,6 +135,39 @@ deferred: []
   - `[medium]` `[patch]` I2 桌面与物理验收证据不足 — 已补充五点与真实 PDF、calibre 和连接中断记录，未取得的正式授权与物理复测不计通过。
   - `[false]` `[reject]` I3 画质与流程记录 — 最新指令明确延期毛刺处理，BMAD 过程证据位于主工作区的自动规格。
 
+### 2026-12-15 — Review pass (follow-up, diff 8068a5a..f0f694e, poc/video)
+- verdicts: 29 findings — high 0, medium 9, low 11, false 5, maybe-false 4
+- findings:
+  - `[low]` `[reject]` 盲审：STOP 可插入 FRAME 分片中间 — 属实，但 Mac 进程随即退出，平板读到 EIO 后正常重连，不会挂起；修复需加跨函数状态。
+  - `[low]` `[patch]` 盲审：信号退出码与 Failure 枚举冲突 — app.m 对 NSTaskTerminationReasonUncaughtSignal 传 -1，走通用“连接中断”提示。
+  - `[medium]` `[patch]` 盲审：TABLET/RETRY 退出清除待确认信任 — finished: 仅在非 TABLET、非 RETRY 时清 pendingID；保存仍须 VERIFIED 摘要匹配。
+  - `[maybe-false]` `[defer]` 盲审：同步 AX 调用阻塞 USB 读取，拖动中平板队列溢出 — 需实机长按拖动时记录 control() 耗时与“USB 输出积压”。
+  - `[low]` `[reject]` 盲审：build.sh 每次保留 previous.app 构建目录 — 有意保留回滚副本，清理策略需另定。
+  - `[maybe-false]` `[reject]` 盲审：光标更新绑定采样节奏 — 未证明可感知延迟，若属实仅为 low。
+  - `[maybe-false]` `[reject]` 盲审：Pointer.invalidate 全屏重绘 — Onyx 局部刷新行为未知，若属实仅为 low。
+  - `[low]` `[patch]` 盲审：README 协议段过时 — 补充 0–32 号消息负载表并说明不再兼容 Spanly 客户端。
+  - `[low]` `[reject]` 盲审：配件描述仍为 “M1”、URI 为空 — 纯显示文本，平板不校验。
+  - `[low]` `[reject]` 盲审：权限请求 if/else 链需点两次 — 依次请求系统弹窗，影响轻微。
+  - `[medium]` `[defer]` 盲审：Main/app/desktop 关键逻辑无自动测试 — 与验证缺口 V4、V5 同源，见 deferred。
+  - `[low]` `[reject]` 盲审：sign-mac.sh 私钥缺失或证书重复时报错不清 — set -e 已中止并输出 codesign 错误。
+  - `[false]` `[reject]` 盲审：Wire.negotiate 无超时导致平板永久等待 — Mac 端重启助手会发送新挑战触发 Restart，恢复不依赖平板超时。
+  - `[medium]` `[patch]` 验证缺口：Output 写失败路径未测 — TouchTest.writeFailures 覆盖当前会话失败一次与旧会话失败忽略；HELLO 偏移改错时测试失败（已做变异验证）。
+  - `[medium]` `[patch]` 验证缺口：Wire 新描述符丢弃旧传输分支未测 — TouchTest.staleTransfers 先送旧 FRAME 和 STOP；删去 index=limit 时测试失败（已做变异验证）。
+  - `[medium]` `[defer]` 验证缺口：host.m 配件标识与 Main.open 校验无契约测试 — 需抽出共享常量与纯匹配函数。
+  - `[medium]` `[defer]` 验证缺口：平板重连退避、1.5 秒保护期无测试，README 称已覆盖重试条件 — 需类似 Refresh.Ui 的调度抽象；README 表述待收窄到 Mac 侧。
+  - `[medium]` `[defer]` 验证缺口：助手 stdout 行协议（HELD/RELEASED/VERIFIED）无往返测试 — 需把解析移到可测试头文件。
+  - `[low]` `[reject]` 边界：STOP 插入分片中间 — 同盲审第 1 条。
+  - `[low]` `[patch]` 边界：信号退出码误映射 — 同盲审第 2 条，已修。
+  - `[medium]` `[patch]` 边界：按钮上静止长按后抖动抬手会点击 — touch.h 对 20 px 内停留的抬手报 GRAB(UP)，desktop.m 原判断只认坐标完全相同；改为 UP 也按静止处理并取消。
+  - `[maybe-false]` `[defer]` 边界：AX 同步调用拖垮输入队列 — 同盲审第 4 条。
+  - `[low]` `[reject]` 边界：dup/fdopen 失败导致管道不排空 — 实际几乎不会发生，修复需新增分支。
+  - `[low]` `[reject]` 边界：codesign 提取证书失败无提示 — 同盲审 sign-mac 条。
+  - `[medium]` `[defer]` 意图对齐：自动测试只覆盖纯逻辑层，登录自启、睡眠唤醒、关闭调试物理拔插仍待验或失败 — 需按 verification.md 实机验收。
+  - `[false]` `[reject]` 意图对齐：画质与选字工作超出 M3/M4 — 用户在实测中明确要求，且非字形优化。
+  - `[false]` `[reject]` 意图对齐：M0 仅保留代码未保留互通 — poc/aoa 未改动，M0 自带接收端仍可运行，README 已说明切换需重插。
+  - `[false]` `[reject]` 意图对齐：CLI 默认行为变化 — 命令全部保留，NOTEP_LEGACY_RATE 可恢复原码率。
+  - `[false]` `[reject]` 意图对齐：按 PID 发送翻页键等不在副屏坐标 — 均先校验目标窗口位于独立副屏。
+
 ## Design Notes
 
 Use recommended defaults for gestures. Prefer a separate session process for reliable screen disposal. A granted device may be waiting for SIZE instead of sending HELLO. Handle either state. Never change user privacy settings to run tests.
@@ -123,6 +191,18 @@ Use recommended defaults for gestures. Prefer a separate session process for rel
 - 交付限制：正式包的首次权限、真实手指、关闭调试与 Wi-Fi 后物理插拔、登录项及睡眠唤醒待实机复核。当前需活动主屏。未推送。
 
 - Local commit / 开发分支提交：b33a85a9f6581d72f6a2db3f14b2250697504f4e。已核对全部 18 个差异文件与本地提交一致，开发工作树干净。
+
+### 2026-12-15 follow-up pass (bmad-build-auto)
+
+- Summary / 摘要：复审 8068a5a 以来 poc/video 全部改动，修复 6 项：按钮静止长按误点击、信号退出提示错误、慢授权丢弃信任选择、README 协议表，并补 Output 写失败与 Wire 旧传输两项测试。
+- Files changed / 改动文件：
+  - `poc/video/desktop.m` — GRAB(UP) 在非文本目标上按静止长按处理，不再按下再松开。
+  - `poc/video/app.m` — 信号终止传 -1；TABLET、RETRY 退出保留待确认信任。
+  - `poc/video/README.md` — 协议消息负载表，说明不兼容 Spanly 客户端。
+  - `poc/video/tests/TouchTest.java` — writeFailures、staleTransfers。
+- Review findings / 复审结果：29 条：patch 7 行（合并为 6 项，medium 4、low 2），defer 7 行（合并为 5 条 deferred），reject 15 行（理由见 Review Triage Log）。本轮未修补 high，按后续复审规则 followup_review_recommended=false。
+- Verification / 验证：`bash poc/video/tests/run.sh` 通过；两项新测试分别对 HELLO 偏移和 `index=limit` 做变异，均失败退出（exit 1）。`build.sh` 以临时 OUT 目录构建成功，无编译警告，APK 校验通过。实机未复测。
+- Residual risks / 残余风险：桌面长按与信任流程修复未经实机；物理拔插、睡眠唤醒、登录自启和关闭调试纯有线仍待验收；AX 同步调用的输入积压未实测。
 
 ## M4 交付复核 / Acceptance follow-up · 2026-12-15
 

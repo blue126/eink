@@ -114,6 +114,26 @@ Mac 用 libusb 热插拔事件唤醒扫描，仍检查所有候选、端口和�
 
 2026-12-15 在同一台 Mac 上完成固定签名 2.0 到 2.1 的原位升级。主程序和视频进程的代码哈希均发生变化，两个版本通过双向身份检查。升级后未重新授权，菜单恢复“已连接，可触控”，平板确认收到首帧。尚未验证证书续期后的升级。
 
+### Android 签名备份
+
+NoteP 已安装的 APK 由构建输出目录中的 `video.p12` 签名。文件缺失时 `build.sh` 会生成新密钥，新 APK 无法覆盖安装，只能先卸载。密钥不进入 Git。2026-12-15 已备份到用户的 Bitwarden 安全笔记“NoteP Video APK signing key”，条目 ID `abd01ca8-943e-4bbb-bf12-b5210036ecb5`。笔记以 base64 保存文件，并记录别名 `video`、密码 `android`。
+
+| 项目 | SHA-256 |
+|---|---|
+| `video.p12` 文件 | `5acc6dac2b9aa451c302cfd5a6cf241fb2d821c22d7aaf38432ed78a435615d8` |
+| APK 签名证书 | `d6088209630037de2bffdc2edfa4764ac106090b7cc6cdb17314fb559eefba30` |
+
+构建前若输出目录缺少密钥，在终端解锁 Bitwarden 后恢复并核对，最后锁定。`bw unlock --raw` 只把会话密钥写入环境变量，不在屏幕显示。
+
+```sh
+export BW_SESSION="$(bw unlock --raw)"
+bw get notes abd01ca8-943e-4bbb-bf12-b5210036ecb5 | sed -n '/^base64:/,$p' | tail -n +2 | base64 -D > "$OUT/video.p12"
+shasum -a 256 "$OUT/video.p12"
+bw lock
+```
+
+哈希与上表不符时停止构建。用 `apksigner verify --print-certs` 检查新 APK，证书摘要应与上表一致。修改条目时在 `bw edit` 或 `bw create` 后加 `> /dev/null`，避免输出密钥内容。2026-12-15 备份过程中完整笔记曾显示在 Claude 对话记录中。对话记录外泄时，持有者可为 `local.notep.video` 签发覆盖安装包。届时更换密钥，并在 NoteP 上卸载后重装。
+
 ### 工具与命令
 
 Mac 需要 Xcode、Homebrew libusb、JDK 17、Android SDK Platform 23 和 Build Tools 35.0.0。真机安装和采集日志需要 adb。以下命令从仓库根目录运行。

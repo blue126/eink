@@ -85,15 +85,36 @@ static bool connectDevice(Device *identity,bool *accessory) {
     libusb_free_device_list(list,1);
     return usb!=NULL;
 }
+// libusb dispatches arrivals while we handle events. Always rescan the full
+// device list afterwards so ambiguity and port/serial checks still apply.
+static int arrived(libusb_context *ctx, libusb_device *dev,
+                   libusb_hotplug_event event, void *data) {
+    *(int *)data=1;
+    return 0;
+}
+static void waitForUSB(bool watching,int *changed) {
+    if(!watching) { usleep(200000); return; }
+    struct timeval timeout={0,800000};
+    int rc=libusb_handle_events_timeout_completed(NULL,&timeout,changed);
+    *changed=0;
+    if(rc!=LIBUSB_ERROR_INTERRUPTED) check(rc,"USB events");
+}
 static void setup(bool start) {
     check(libusb_init(NULL),"USB init");
     Device device={0};
     bool accessory=false;
     if(daily) puts("WAIT");
-    for(int i=0;!connectDevice(&device,&accessory);i++) {
-        if(!daily && (start || i>=99)) deny(RETRY,"Connect a NoteP first");
+    libusb_hotplug_callback_handle watcher;
+    int changed=0;
+    bool watching=libusb_has_capability(LIBUSB_CAP_HAS_HOTPLUG) &&
+        !libusb_hotplug_register_callback(NULL,LIBUSB_HOTPLUG_EVENT_DEVICE_ARRIVED,0,
+            LIBUSB_HOTPLUG_MATCH_ANY,LIBUSB_HOTPLUG_MATCH_ANY,LIBUSB_HOTPLUG_MATCH_ANY,
+            arrived,&changed,&watcher);
+    double until=now()+20;
+    while(!connectDevice(&device,&accessory)) {
+        if(!daily && (start || now()>=until)) deny(RETRY,"Connect a NoteP first");
         checkAccess();
-        usleep(daily ? 800000 : 200000);
+        waitForUSB(watching,&changed);
     }
     checkAccess();
     if(daily) {
@@ -125,17 +146,24 @@ static void setup(bool start) {
         checkAccess();
         check(libusb_control_transfer(usb,0x40,53,0,0,NULL,0,2000),"AOA start");
         libusb_close(usb); usb=NULL;
-        for(int i=0;i<100;i++) {
+        if(daily) puts("SWITCH");
+        double switchStarted=now();
+        until=switchStarted+20;
+        while(now()<until) {
             checkAccess();
-            usleep(200000);
+            waitForUSB(watching,&changed);
             Device next={0};
             if(!connectDevice(&next,&accessory)) continue;
             if(!sameUSB(&device,&next)) deny(IDENTITY,"USB identity changed during AOA switch");
             if(accessory) break;
             libusb_close(usb); usb=NULL;
+            // A failed START leaves MTP visible. A slow FunctionFS startup
+            // instead leaves the port empty, so retain its full deadline.
+            if(daily && now()-switchStarted>=2) deny(RETRY,"NoteP still in MTP");
         }
         check(!usb,"find accessory");
     }
+    if(watching) libusb_hotplug_deregister_callback(NULL,watcher);
     struct libusb_config_descriptor *cfg;
     check(libusb_get_active_config_descriptor(libusb_get_device(usb),&cfg),"configuration");
     check(!cfg->bNumInterfaces || !cfg->interface[0].num_altsetting,"missing interface");
@@ -151,23 +179,23 @@ static void setup(bool start) {
     check(!inEP || !outEP,"bulk endpoints");
     check(libusb_claim_interface(usb,0),"claim");
     puts("Waiting for NoteP Video permission");
-    do { epoch=arc4random(); } while(!epoch);
-    uint32_t nonce=htonl(epoch);
-    // A granted accessory can be waiting for SIZE or left in an old stream.
-    // Demand a fresh echoed challenge even if an old HELLO is queued.
-    uint8_t request[]={90,13,0,0,0,4,0,0,0,0};
-    memcpy(request+6,&nonce,4);
-    double deadline=now()+(daily ? 6 : 180);
-    int written=0;
+    // Opening the tablet app late can lose the first challenge. Retry in
+    // this session, accepting only the most recent challenge response.
+    double deadline=now()+(daily ? 30 : 180), resend=0;
     while(now()<deadline) {
         checkAccess();
-        int rc=libusb_bulk_transfer(usb,outEP,request,sizeof request,&written,1000);
-        if(rc==LIBUSB_ERROR_TIMEOUT && !written) continue;
-        check(rc || written!=sizeof request,"challenge");
-        break;
-    }
-    while(now()<deadline) {
-        checkAccess();
+        if(now()>=resend) {
+            uint32_t previous=epoch;
+            do { epoch=arc4random(); } while(!epoch || epoch==previous);
+            uint32_t nonce=htonl(epoch);
+            uint8_t request[]={90,13,0,0,0,4,0,0,0,0};
+            memcpy(request+6,&nonce,4);
+            int written=0;
+            int rc=libusb_bulk_transfer(usb,outEP,request,sizeof request,&written,1000);
+            if(rc==LIBUSB_ERROR_TIMEOUT && !written) continue;
+            check(rc || written!=sizeof request,"challenge");
+            resend=now()+2;
+        }
         uint8_t hello[64]; int n;
         int rc=libusb_bulk_transfer(usb,inEP,hello,sizeof hello,&n,500);
         if(rc==LIBUSB_ERROR_TIMEOUT) continue;

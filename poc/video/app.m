@@ -49,7 +49,8 @@
     [events addObserver:self selector:@selector(sleep:) name:NSWorkspaceSessionDidResignActiveNotification object:nil];
     [events addObserver:self selector:@selector(wake:) name:NSWorkspaceSessionDidBecomeActiveNotification object:nil];
     state.enabled=true;
-    [NSTimer scheduledTimerWithTimeInterval:1 target:self selector:@selector(poll:) userInfo:nil repeats:YES];
+    NSTimer *timer=[NSTimer timerWithTimeInterval:1 target:self selector:@selector(poll:) userInfo:nil repeats:YES];
+    [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
     [self poll:nil];
 }
 - (void)menuWillOpen:(NSMenu *)menu {
@@ -183,6 +184,8 @@
     else if([line isEqualToString:@"TARGET_OK"]) [self show:@"已连接，可触控"];
     else if([line hasPrefix:@"PAIR "]) candidateID=[line substringFromIndex:5];
     else if([line hasPrefix:@"WAIT"]) [self show:@"等待 USB 接入 NoteP"];
+    else if([line isEqualToString:@"SWITCH"]) [self show:@"等待 NoteP 切换 USB 配件模式"];
+    else if([line hasPrefix:@"VERIFIED "]) [self show:@"正在创建副屏"];
     else if([line hasPrefix:@"Waiting for"]) [self show:@"请在 NoteP 上允许 USB 配件"];
     else if([line hasPrefix:@"NoteP capture"]) [self show:@"正在启动视频"];
     else if([line isEqualToString:@"LIVE"]) {

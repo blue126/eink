@@ -110,16 +110,22 @@ void startDesktop(bool localPointer) {
             }
         }
         if(modes) CFRelease(modes);
-        pump(.3);
-        CGDisplayModeRef active=CGDisplayCopyDisplayMode(target);
-        requireDesktop(active!=NULL,@"No active mode");
-        CGRect bounds=CGDisplayBounds(target);
+        CGRect bounds;
+        CGDisplayModeRef active=NULL;
+        for(int attempt=0;attempt<50;attempt++) {
+            bounds=CGDisplayBounds(target);
+            active=CGDisplayCopyDisplayMode(target);
+            if(active && bounds.size.width==702 && bounds.size.height==936 &&
+               CGDisplayModeGetPixelWidth(active)==1404 &&
+               CGDisplayModeGetPixelHeight(active)==1872) break;
+            if(active) CGDisplayModeRelease(active);
+            active=NULL;
+            pump(.02);
+        }
+        requireDesktop(active!=NULL && independent(),@"Unexpected display resolution or layout");
         printf("NoteP USB display %u at %.0f,%.0f logical %.0fx%.0f pixels %zux%zu\n",
                target,bounds.origin.x,bounds.origin.y,bounds.size.width,bounds.size.height,
                CGDisplayModeGetPixelWidth(active),CGDisplayModeGetPixelHeight(active));
-        requireDesktop(bounds.size.width==702 && bounds.size.height==936 &&
-                       CGDisplayModeGetPixelWidth(active)==1404 &&
-                       CGDisplayModeGetPixelHeight(active)==1872,@"Unexpected display resolution");
         CGDisplayModeRelease(active);
 
         dispatch_semaphore_t sem=dispatch_semaphore_create(0);

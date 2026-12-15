@@ -27,7 +27,9 @@ public class Main extends Activity implements SurfaceHolder.Callback {
     Output output;
     Touch touch;
     boolean asked, resumed;
+    static final String USB_STATE="android.hardware.usb.action.USB_STATE";
     int retryDelay=500;
+    long retryAfter;
     final Runnable retryOpen=() -> probe(false);
     final Runnable keepAlive=new Runnable() {
         public void run() {
@@ -98,7 +100,15 @@ public class Main extends Activity implements SurfaceHolder.Callback {
 
     final BroadcastReceiver receiver = new BroadcastReceiver() {
         public void onReceive(Context c, Intent i) {
-            if (UsbManager.ACTION_USB_ACCESSORY_DETACHED.equals(i.getAction())) {
+            if (USB_STATE.equals(i.getAction())) {
+                if(accessoryReady(i)) probe(false);
+                else {
+                    close();
+                    retryDelay=500;
+                    retryAfter=0;
+                    show("等待 Mac 启动 USB 视频");
+                }
+            } else if (UsbManager.ACTION_USB_ACCESSORY_DETACHED.equals(i.getAction())) {
                 asked = false;
                 close();
                 show("USB 已断开");
@@ -137,6 +147,7 @@ public class Main extends Activity implements SurfaceHolder.Callback {
         view.getHolder().addCallback(this);
         IntentFilter filter = new IntentFilter(AUTH);
         filter.addAction(UsbManager.ACTION_USB_ACCESSORY_DETACHED);
+        filter.addAction(USB_STATE);
         registerReceiver(receiver,filter);
     }
 
@@ -167,17 +178,32 @@ public class Main extends Activity implements SurfaceHolder.Callback {
     void reopen(String reason) {
         show(reason+"，稍后自动重试");
         handler.removeCallbacks(retryOpen);
-        handler.postDelayed(retryOpen,retryDelay);
+        handler.postAtTime(retryOpen,Math.max(retryAfter,SystemClock.uptimeMillis()+retryDelay));
         retryDelay=Math.min(8000,retryDelay*2);
     }
     void probe(boolean retry) {
         if (!resumed || surface==null || current!=null) return;
+        if(SystemClock.uptimeMillis()<retryAfter) {
+            handler.removeCallbacks(retryOpen);
+            handler.postAtTime(retryOpen,retryAfter);
+            return;
+        }
         try { open(retry); }
         catch(IllegalArgumentException | IllegalStateException | SecurityException e) {
             reopen("USB 配件已变化，请检查连接和授权");
         }
     }
+    // Android 6 may still list the previous accessory after switching to
+    // MTP. Reopening that descriptor can block the next AOA request.
+    static boolean accessoryReady(Intent state) {
+        return state==null || (state.getBooleanExtra("connected",false) &&
+            state.getBooleanExtra("configured",false) && state.getBooleanExtra("accessory",false));
+    }
     void open(boolean retry) {
+        if(!accessoryReady(registerReceiver(null,new IntentFilter(USB_STATE)))) {
+            show("等待 Mac 启动 USB 视频");
+            return;
+        }
         UsbAccessory[] list=manager.getAccessoryList();
         if (list==null || list.length==0) { show("等待 Mac 启动 USB 视频"); return; }
         if(list.length!=1) { show("请只连接一个 Mac 配件"); return; }
@@ -219,7 +245,14 @@ public class Main extends Activity implements SurfaceHolder.Callback {
         }).start();
     }
     void finishSession(ParcelFileDescriptor fd,String s) {
-        handler.post(() -> { if(current==fd) { close(); reopen(s); } });
+        handler.post(() -> {
+            if(current!=fd) return;
+            close();
+            // USB_STATE can still say configured for ~1 s after EIO.
+            // Allow a disconnect broadcast to invalidate that sticky state.
+            retryAfter=SystemClock.uptimeMillis()+1500;
+            reopen(s);
+        });
     }
     static void require(boolean ok) throws IOException {
         if(!ok) throw new IOException("invalid video stream");

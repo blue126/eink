@@ -2,6 +2,7 @@
 id: SPEC-notep-touch-daily
 companions:
   - verification.md
+  - ../../planning-artifacts/architecture/architecture-eink-2026-12-15/ARCHITECTURE-SPINE.md
 sources: []
 ---
 
@@ -9,7 +10,7 @@ sources: []
 
 ## Why
 
-读者已能把 Mac 上的 PDF 或 calibre 窗口移到 NoteP。接下来要能直接用手指操作文档，并在每天接线、拔线和唤醒后继续阅读。先交付 M3 触控，再交付 M4 日常连接，最后回到文字边缘优化。
+读者已能把 Mac 上的 PDF 或 calibre 窗口移到 NoteP。接下来要能直接用手指操作文档，并在每天接线、拔线和唤醒后继续阅读。先交付 M3 触控，再交付 M4 日常连接。
 
 ## Capabilities
 
@@ -35,10 +36,11 @@ sources: []
 - 仅对当前副屏的有效画面接受输入。区分 1404 × 1872 像素和 702 × 936 逻辑点，使用实际桌面原点。
 - 日常运行不依赖 Root、ADB、Wi-Fi 或手动补偿脚本。保留静止停发、默认关闭追加刷新和原有诊断入口。
 - 按 [实机验收矩阵](verification.md)分别验证 M3 和 M4，区分已测、未测和失败。
+- 跨端不变量以 [架构骨架](../../planning-artifacts/architecture/architecture-eink-2026-12-15/ARCHITECTURE-SPINE.md) 的 AD-1 至 AD-13 为准，改动按 AD 编号引用。
 
 ## Non-goals
 
-- M3、M4 期间暂缓文字毛刺归因、灰阶调优及静帧补图。保留问题记录，完成两阶段后再复查。
+- 不做文字毛刺归因、灰阶调优及静帧补图。用户已于 2026-12-15 关闭该排查，再次明显时按清晰度调研重开。
 - 本轮不更换 USB 传输方案，不改设备固件。
 
 ## Success signal

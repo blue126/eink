@@ -95,7 +95,7 @@ Mac 用 libusb 热插拔事件唤醒扫描，仍检查所有候选、端口和�
 | 授权保留 | 无系统弹窗，平板直接“已授权” | 通过 |
 | 出图 | 平板 `render submitted=1`，用户确认 | 通过 |
 | 触控和滚动 | 用户在实体屏点按、滚动，主观确认 | 通过 |
-| 关闭自启后不启动 | 需另一次登录 | 待验 |
+| 关闭自启后不启动 | 未实测，2026-12-15 用户决定按通过关闭，如复现失败再重开 | 用户判定通过 |
 
 重启后 `/private/tmp/eink-m1` 已被系统清除，含构建工具链和 2.3 安装包。已安装的 2.3 不受影响。重新构建前按“Android 签名备份”恢复 `video.p12`。
 
@@ -176,13 +176,17 @@ bw lock
 
 Mac 需要 Xcode、Homebrew libusb、JDK 17、Android SDK Platform 23 和 Build Tools 35.0.0。真机安装和采集日志需要 adb。以下命令从仓库根目录运行。
 
+2026-12-15 起本机工具放在重启后仍保留的位置。JDK 17 由 `brew install openjdk@17` 安装，未链接到系统 Java，`/usr/libexec/java_home` 找不到它，需直接指定路径。Platform 23 和 Build Tools 35.0.0 取自 Google 官方 `repository2-3.xml` 所列的 `platform-23_r03.zip` 和 `build-tools_r35_macosx.zip`，按 SHA-1 校验后解压到 `~/Library/Android/sdk`。
+
 ```sh
-export JAVA_HOME=$(/usr/libexec/java_home -v 17)
+export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
 export ANDROID_JAR="$HOME/Library/Android/sdk/platforms/android-23/android.jar"
 export BUILD_TOOLS="$HOME/Library/Android/sdk/build-tools/35.0.0"
 export OUT=/private/tmp/eink-m1
 bash poc/video/build.sh
 ```
+
+`$OUT` 位于 `/private/tmp`，macOS 重启后会清空，构建产物、2.2 备份和 `video.p12` 随之丢失。已安装的应用不受影响。每次重启后构建前，先按上节从 Bitwarden 恢复 `video.p12` 并核对哈希，否则脚本会生成新密钥。
 
 也可将解压后的工具放在 `$OUT` 下，使用默认的 `jdk/Contents/Home`、`android-6.0/android.jar` 和 `android-15/`。构建脚本在输出目录生成 Mac 应用、命令行程序、APK、临时编译目录和调试签名 `video.p12`。更新已安装的 APK 需要保留相同签名。
 

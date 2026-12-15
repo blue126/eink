@@ -5,6 +5,8 @@
   summary: 未验证 / medium — 持续落后一帧的解码器可能让最后补帧收不到回执。
   evidence: 现有 NoteP 试验能收齐回执，若有稳定滞后样本需区分最后内容帧与补帧，继续保留真实 ACK 计数。
 
+2026-12-15 复核：以上两项 M2.5 遗留仍无复现样本。超大帧已有 0.60 至 0.00 的重编码退档，但未见真机触发记录。用户决定在出现复现前暂缓，不新增观测代码。
+
 ## Deferred from: code review of SPEC.md (87dfb72, 2026-12-15)
 
 - source_spec: `spec-notep-touch-daily/SPEC.md`
@@ -28,3 +30,9 @@
 - source_spec: `spec-notep-touch-daily/SPEC.md`
   summary: 待实测 — M3/M4 验收矩阵没有任何行标记已测；README 2.2 仅含调试开启的软件切换。物理拔插、登录自启、睡眠唤醒、关闭调试纯有线等仍待验。
   evidence: 按 README“合并验收安排”实机执行并回填 verification.md。
+
+## Deferred from: 2.3 hardware acceptance (2026-12-15)
+
+- source_spec: `spec-notep-touch-daily/SPEC.md`
+  summary: 未定 / medium — Mac 睡眠中物理拔线时 NoteP 整机重启，last_kmsg 停在拔线前的电池记录，无 panic、看门狗或 USB 驱动错误。插回后自动恢复。Mac 唤醒状态下拔线及关闭调试的 3 次拔插均未复现。
+  evidence: 依次复现三组以区分来源：强制停止 NoteP Video 并改为 MTP 或仅充电；退出 Mac 菜单应用但保留配件模式；更换线材、端口或经集线器。复现时用 Wi-Fi adb 持续读取 dmesg 和 logcat，抓取复位前日志。若仍无日志，按固件或硬件复位处理，在 README 注明避免睡眠中拔线。用户决定暂缓，后续复线时处理。

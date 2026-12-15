@@ -245,7 +245,7 @@ Use recommended defaults for gestures. Prefer a separate session process for rel
 
 ## 重启自启验收 / Login item after reboot · 2026-12-15
 
-2.3 实机：开启登录自启并保持接线重启 Mac。自动启动单实例、授权保留、出图通过，用户确认触控和滚动正常，登录到首帧约 12.5 秒，证据见 `poc/video/README.md` “2.3 重启自启实测”。关闭自启的反向测试待验。USB 调试仍开启，不代表关闭调试后的日常连接。
+2.3 实机：开启登录自启并保持接线重启 Mac。自动启动单实例、授权保留、出图通过，用户确认触控和滚动正常，登录到首帧约 12.5 秒，证据见 `poc/video/README.md` “2.3 重启自启实测”。关闭自启的反向测试未实测，用户决定按通过关闭，如失败再重开。USB 调试仍开启，不代表关闭调试后的日常连接。
 
 ## 睡眠与纯有线验收 / Sleep and cable-only · 2026-12-15
 

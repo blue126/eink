@@ -6,7 +6,7 @@ final class Touch {
     interface Sink { void send(int action, int x, int y, int elapsed); }
     private final Sink sink;
     private int width, height, x, y;
-    private long start;
+    private long start, lastMove;
     private boolean active;
     Touch(Sink sink) { this.sink=sink; }
 
@@ -25,6 +25,7 @@ final class Touch {
         if (action==DOWN) {
             active=true;
             start=time;
+            lastMove=time-20;
             width=w;
             height=h;
         }
@@ -33,8 +34,15 @@ final class Touch {
             cancel();
             return;
         }
-        x=(int)(u*1404.0/w);
-        y=(int)(v*1872.0/h);
+        int nextX=(int)(u*1404.0/w), nextY=(int)(v*1872.0/h);
+        // MOVE bursts must leave capacity for ACK, HOLD, UP and CANCEL.
+        // UP always carries the final location, even between samples.
+        if(action==MOVE) {
+            if((x==nextX && y==nextY) || time-lastMove<20) return;
+            lastMove=time;
+        }
+        x=nextX;
+        y=nextY;
         sink.send(action,x,y,(int)(time-start));
         if (action==UP) active=false;
     }

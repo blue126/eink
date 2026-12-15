@@ -16,6 +16,7 @@ static void reverseTraffic(void) {
         assert(parseReverse(b,6+n,41,true,&input)==INVALID);
         assert(parseReverse(b,5+n,42,true,&input)==INVALID);
         assert(parseReverse(b,6+n,42,true,&input)==expected[i]);
+        if(expected[i]==READY) assert(word(b+42)&1);
         if(expected[i]==READY) continue;
         if(i==3) assert(pollInput(true,acks,acks) && !pollInput(false,acks,acks));
         assert(!acceptInput(expected[i],input.sequence,true,acks,2,i==5,3));
@@ -46,6 +47,8 @@ static void gestures(void) {
         TouchPoint targets[]={{0,0},{0,1871},{1403,0},{1403,1871},{702,936}};
         for(int i=0;i<5;i++) {
             TouchPoint p=targets[i], pos=mapped(p,x,y);
+            TouchPoint cursor=pointerPosition(x+p.x*.5,y+p.y*.5,x,y);
+            assert(cursor.x==p.x && cursor.y==p.y);
             assert(pos.x==x+(i==4 ? 351 : i>=2 ? 701 : 0));
             assert(pos.y==y+(i==4 ? 468 : i%2 ? 935 : 0));
             assert(gesture(&g,DOWN,p,0,0,&d)==BEGIN);
@@ -53,6 +56,20 @@ static void gestures(void) {
             assert(gesture(&g,UP,p,90,.09,&d)==NOTHING);
         }
     }
+    assert(!validPoint(pointerPosition(0,0,-702,0)));
+    assert(!validPoint(pointerPosition(-351,936,-702,0)));
+    assert(!validPoint(pointerPosition(-703,40,-702,0)));
+    assert(gesture(&g,DOWN,center,0,0,&d)==BEGIN);
+    assert(gesture(&g,HOLD,center,499,.499,&d)==NOTHING);
+    assert(gesture(&g,HOLD,center,500,.5,&d)==GRAB);
+    assert(gesture(&g,HOLD,center,850,.85,&d)==NOTHING);
+    assert(gesture(&g,MOVE,(TouchPoint){706,938},945,.945,&d)==DRAG);
+    assert(gesture(&g,UP,center,980,.98,&d)==DRAG && !g.state);
+    assert(gesture(&g,DOWN,center,0,0,&d)==BEGIN);
+    assert(gesture(&g,HOLD,center,500,.5,&d)==GRAB);
+    assert(gesture(&g,UP,center,580,.58,&d)==FINISH && !g.state);
+    assert(gesture(&g,DOWN,center,0,1,&d)==BEGIN);
+    assert(gesture(&g,UP,center,501,1.501,&d)==GRAB && !g.state);
     assert(gesture(&g,DOWN,(TouchPoint){-1,0},0,0,&d)==NOTHING);
     for(int direction=-1;direction<=1;direction+=2) {
         TouchPoint p={702+direction*120,936};
@@ -101,11 +118,18 @@ static void isolation(void) {
 }
 static void daily(void) {
     bool accessory;
+    // NoteP /init.rk30board.usb.rc: MTP and accessory IDs differ with USB debugging.
+    assert(candidate(0x2207,0x000f,&accessory) && !accessory);
     assert(candidate(0x2207,0x0011,&accessory) && !accessory);
+    assert(!candidate(0x2207,0x0006,&accessory)); // adb only
+    assert(!candidate(0x2207,0x0002,&accessory)); // PTP
+    assert(!candidate(0x18d1,0x000f,&accessory));
     assert(candidate(0x18d1,0x2d00,&accessory) && accessory);
     assert(candidate(0x18d1,0x2d01,&accessory) && accessory);
     assert(!candidate(0x18d1,0x2d02,&accessory));
     assert(selectCandidate(false,0x18d1,0x2d01,&accessory)==1);
+    assert(selectCandidate(false,0x2207,0x000f,&accessory)==1 && !accessory);
+    assert(selectCandidate(true,0x2207,0x000f,&accessory)==AMBIGUOUS_DEVICE);
     assert(selectCandidate(true,0x2207,0x0011,&accessory)==AMBIGUOUS_DEVICE);
     assert(selectCandidate(true,0x2207,0x5555,&accessory)==0);
     char digest[65]={0}, next[65]={0};

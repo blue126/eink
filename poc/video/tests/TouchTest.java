@@ -84,6 +84,17 @@ public final class TouchTest {
         touch.event(Touch.UP,1,702,30,702,936,7);
         assert actions.equals(Arrays.asList(1,4,1,4,1,4));
 
+        List<Integer> burst=new ArrayList<>();
+        Touch stationary=new Touch((a,x,y,t) -> burst.add(a));
+        stationary.event(Touch.DOWN,1,300,222,1404,1872,0);
+        for(int t=1;t<500;t++) stationary.event(Touch.MOVE,1,300,222,1404,1872,t);
+        stationary.hold(500);
+        assert burst.equals(Arrays.asList(Touch.DOWN,Touch.HOLD));
+        for(int t=501;t<600;t++) stationary.event(Touch.MOVE,1,t,222,1404,1872,t);
+        stationary.event(Touch.UP,1,601,222,1404,1872,600);
+        assert Collections.frequency(burst,Touch.MOVE)==5;
+        assert burst.get(burst.size()-1)==Touch.UP && !stationary.active();
+
         // Produce the wire fixture with the same writer the tablet uses.
         CountDownLatch complete=new CountDownLatch(6);
         ByteArrayOutputStream bytes=new ByteArrayOutputStream() {

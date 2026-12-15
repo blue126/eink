@@ -3,6 +3,9 @@ package local.notep.video;
 import android.app.*;
 import android.content.*;
 import android.hardware.usb.*;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Path;
 import android.media.*;
 import android.os.*;
 import android.util.Log;
@@ -15,6 +18,7 @@ public class Main extends Activity implements SurfaceHolder.Callback {
     static final String TAG = "NotePVideo", AUTH = "local.notep.video.USB";
     UsbManager manager;
     SurfaceView view;
+    Pointer pointer;
     TextView status;
     Surface surface;
     volatile ParcelFileDescriptor current;
@@ -32,6 +36,41 @@ public class Main extends Activity implements SurfaceHolder.Callback {
             handler.postDelayed(this,350);
         }
     };
+    // The video surface remains untouched when only the mouse moves.
+    final class Pointer extends View {
+        final Paint paint=new Paint();
+        final Path arrow=new Path();
+        int x=-1,y=-1;
+        Pointer() {
+            super(Main.this);
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+            arrow.moveTo(0,0); arrow.lineTo(0,35); arrow.lineTo(9,26);
+            arrow.lineTo(17,43); arrow.lineTo(24,40); arrow.lineTo(16,23);
+            arrow.lineTo(30,23); arrow.close();
+            paint.setStrokeJoin(Paint.Join.ROUND);
+        }
+        void move(int u,int v) {
+            if(u==x && v==y) return;
+            x=u; y=v;
+            invalidate();
+        }
+        protected void onDraw(Canvas c) {
+            if(x<0 || y<0) return;
+            c.save();
+            c.clipRect(view.getLeft(),view.getTop(),view.getRight(),view.getBottom());
+            c.translate(view.getLeft(),view.getTop());
+            c.scale(view.getWidth()/1404f,view.getHeight()/1872f);
+            c.translate(x,y);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(4);
+            paint.setColor(0xffffffff);
+            c.drawPath(arrow,paint);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0xff000000);
+            c.drawPath(arrow,paint);
+            c.restore();
+        }
+    }
     void cancelTouch() {
         handler.removeCallbacks(keepAlive);
         if(touch!=null) touch.cancel();
@@ -47,7 +86,7 @@ public class Main extends Activity implements SurfaceHolder.Callback {
         }
         if(action==Touch.DOWN) cancelTouch();
         touch.event(action,e.getPointerCount(),e.getX(),e.getY(),v.getWidth(),v.getHeight(),e.getEventTime());
-        if(action==Touch.DOWN && touch.active()) handler.postDelayed(keepAlive,350);
+        if(action==Touch.DOWN && touch.active()) handler.postAtTime(keepAlive,e.getEventTime()+500);
         return true;
     }
     public void onWindowFocusChanged(boolean focused) {
@@ -77,6 +116,8 @@ public class Main extends Activity implements SurfaceHolder.Callback {
         view = new SurfaceView(this);
         view.setOnTouchListener(this::onTouch);
         root.addView(view, new FrameLayout.LayoutParams(3,4,Gravity.CENTER));
+        pointer=new Pointer();
+        root.addView(pointer,new FrameLayout.LayoutParams(-1,-1));
         root.addOnLayoutChangeListener((v,l,t,r,bottom,ol,ot,or,ob) -> {
             int unit = Math.min((r-l)/3,(bottom-t)/4);
             ViewGroup.LayoutParams p = view.getLayoutParams();
@@ -112,6 +153,7 @@ public class Main extends Activity implements SurfaceHolder.Callback {
     }
     synchronized void close() {
         handler.removeCallbacks(retryOpen);
+        pointer.move(-1,-1);
         cancelTouch();
         touch=null;
         ParcelFileDescriptor fd=current;
@@ -258,6 +300,15 @@ public class Main extends Activity implements SurfaceHolder.Callback {
                 int type=wire.header();
                 if(type==32) return;
                 int n=in.readInt();
+                if(type==16) {
+                    require(n==8 && width==1404);
+                    int x=in.readInt(), y=in.readInt();
+                    require((x==-1 && y==-1) || (x>=0 && x<width && y>=0 && y<height));
+                    handler.post(() -> {
+                        if(current==fd && refresh==session) pointer.move(x,y);
+                    });
+                    continue;
+                }
                 if(type==0 && n==0) { out.alive(epoch); continue; }
                 if(type==2) {
                     require(n>0 && n<=4096);
@@ -300,6 +351,7 @@ public class Main extends Activity implements SurfaceHolder.Callback {
             session.close();
             runOnUiThread(() -> {
                 if(current==fd && refresh==null) {
+                    pointer.move(-1,-1);
                     cancelTouch();
                     touch=null;
                     show("等待 Mac 重新连接");

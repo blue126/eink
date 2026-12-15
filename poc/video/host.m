@@ -19,7 +19,7 @@ static void check(int rc, const char *what) {
 }
 static double now(void) { return clock_gettime_nsec_np(CLOCK_MONOTONIC)/1e9; }
 
-static bool daily,interactive,streaming,desktop;
+static bool daily,interactive,streaming,desktop,localPointer;
 static uint32_t epoch,sequence;
 static double lastPeer;
 static volatile sig_atomic_t stopping;
@@ -174,6 +174,7 @@ static void setup(bool start) {
         check(rc,"hello");
         Input unused;
         if(parseReverse(hello,n,epoch,false,&unused)==READY) {
+            localPointer=desktop && (word(hello+42)&1);
             if(daily) printf("VERIFIED %s\n",device.serial);
             return;
         }
@@ -314,7 +315,7 @@ int main(int argc,char **argv) {
     desktop=daily || (argc==4 && !strcmp(argv[3],"desktop"));
     if(argc==2 && !strcmp(argv[1],"probe")) {
         lockDesktop();
-        startDesktop();
+        startDesktop(false);
         enum Change change;
         CVPixelBufferRelease(copyDesktopFrame(NULL,&change));
         stopDesktop();
@@ -343,7 +344,7 @@ int main(int argc,char **argv) {
     FILE *file=NULL;
     if(!strcmp(argv[1],"file")) { file=fopen("sample.h264","wb"); check(!file,"open sample"); }
     else setup(!strcmp(argv[1],"start"));
-    if(desktop) { checkAccess(); startDesktop(); }
+    if(desktop) { checkAccess(); startDesktop(localPointer); }
     VTCompressionSessionRef session;
     NSDictionary *spec=@{(id)kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder:@YES};
     check(VTCompressionSessionCreate(NULL,width,height,kCMVideoCodecType_H264,(CFDictionaryRef)spec,
@@ -369,6 +370,8 @@ int main(int argc,char **argv) {
     else printf("%dx%d %d fps for %d s\n",width,height,fps,seconds);
     double start=now(); lastPeer=start;
     Sampling stats={0};
+    TouchPoint lastPointer={-1,-1};
+    int pointerUpdates=0;
     bool trace=desktop && getenv("NOTEP_TRACE")!=NULL;
     int64_t ticks=seconds*fps;
     for(int64_t tick=0;daily || tick<ticks || (desktop && sent>acked);tick++) @autoreleasepool {
@@ -400,7 +403,18 @@ int main(int argc,char **argv) {
         double sampled=now();
         enum Change change=draining ? SAME : CHANGED;
         CVPixelBufferRef next=NULL;
-        if(desktop && !draining && !late && pending<4) next=copyDesktopFrame(pixel,&change);
+        if(desktop && !draining && !late && pending<4) {
+            next=copyDesktopFrame(pixel,&change);
+            if(localPointer) {
+                TouchPoint p=desktopPointer();
+                if(p.x!=lastPointer.x || p.y!=lastPointer.y) {
+                    uint32_t xy[]={htonl((uint32_t)p.x),htonl((uint32_t)p.y)};
+                    message(16,xy,sizeof xy);
+                    pointerUpdates++;
+                    lastPointer=p;
+                }
+            }
+        }
         enum Action action=sampleAction(&stats,pending,late,change,draining,sampled,times[(acked+1)%8]);
         if(action==ACK_TIMEOUT) {
             fprintf(stderr,"decoder ACK timeout sent=%d ack=%d unconfirmed=%d followups=%d\n",
@@ -445,6 +459,7 @@ int main(int argc,char **argv) {
         while(acked<sent) check(!receiveMessage(4000),"final ACK");
         cancelControl();
         message(32,NULL,0);
+        if(desktop) printf("localPointer=%d pointerUpdates=%d\n",localPointer,pointerUpdates);
         printf("sent=%d decoded=%d unconfirmed=%d skipped=%d suppressed=%d followups=%d nops=%d fps=%.2f mean=%.1fms peak=%.1fms\n",
                sent,received,sent-received,stats.skipped,stats.suppressed,stats.followUps,stats.nops,received/(now()-start),totalMs/MAX(1,received),peakMs);
         libusb_release_interface(usb,0); libusb_close(usb); libusb_exit(NULL);

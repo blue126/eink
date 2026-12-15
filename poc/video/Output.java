@@ -32,7 +32,7 @@ final class Output extends Thread {
         sequence=0;
         offer(packet(11,44).putInt(1404).putInt(1872).putInt(dpi)
             .putInt(0).putInt(1404).putInt(1872).putInt(20)
-            .putInt(0x4e505432).putInt(id));
+            .putInt(0x4e505432).putInt(id).putInt(1)); // HELLO bit 0: separate pointer layer
     }
     synchronized void end(int id) {
         if(epoch==id) { epoch=0; queue.clear(); }

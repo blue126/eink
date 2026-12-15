@@ -22,6 +22,12 @@ static inline TouchPoint mapped(TouchPoint p,int left,int top) {
 static inline bool validPoint(TouchPoint p) {
     return p.x>=0 && p.x<1404 && p.y>=0 && p.y<1872;
 }
+// Cursor positions outside this display are never transmitted.
+static inline TouchPoint pointerPosition(double x,double y,double left,double top) {
+    double u=x-left,v=y-top;
+    if(!(u>=0 && u<702 && v>=0 && v<936)) return (TouchPoint){-1,-1};
+    return (TouchPoint){(int)(u*2),(int)(v*2)};
+}
 
 // Filter jitter in native pixels. Axis and drag decisions are latched until UP.
 static inline enum Effect gesture(GestureState *g,int action,TouchPoint p,int ms,double now,int *delta) {
@@ -38,7 +44,11 @@ static inline enum Effect gesture(GestureState *g,int action,TouchPoint p,int ms
         return FINISH;
     }
     g->seen=now;
-    if(action==HOLD) return NOTHING;
+    if(action==HOLD && (g->state!=PENDING || ms<500)) return NOTHING;
+    if(action==HOLD) {
+        g->state=DRAGGING;
+        return GRAB;
+    }
     g->elapsed=ms;
     int dx=p.x-g->first.x, dy=p.y-g->first.y;
     enum Effect effect=NOTHING;
@@ -58,10 +68,10 @@ static inline enum Effect gesture(GestureState *g,int action,TouchPoint p,int ms
             else if(action==UP && abs(dx)>=100) { *delta=dx<0 ? 1 : -1; effect=PAGE; }
             break;
         case DRAGGING:
-            if(effect!=GRAB) effect=DRAG;
+            if(effect!=GRAB && (dx || dy || g->last.x!=p.x || g->last.y!=p.y)) effect=DRAG;
             break;
         case PENDING:
-            if(action==UP && ms<500) effect=CLICK;
+            if(action==UP) effect=ms<500 ? CLICK : GRAB;
             break;
         default: break;
     }

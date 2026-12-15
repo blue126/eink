@@ -36,7 +36,7 @@
     [item.menu addItem:NSMenuItem.separatorItem];
     trust=[self add:@"信任连接的 NoteP" action:@selector(trust:)];
     trust.hidden=YES;
-    [self add:@"请求屏幕录制和辅助功能权限…" action:@selector(request:)];
+    [self add:@"请求屏幕录制和设备控制权限…" action:@selector(request:)];
     [self add:@"重试连接" action:@selector(retry:)];
     toggle=[self add:@"停止连接" action:@selector(toggle:)];
     login=[self add:@"登录时打开" action:@selector(login:)];
@@ -73,6 +73,7 @@
     if(!CGPreflightScreenCaptureAccess()) CGRequestScreenCaptureAccess();
     if(!AXIsProcessTrusted())
         AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)@{(__bridge NSString *)kAXTrustedCheckOptionPrompt:@YES});
+    else if(!CGPreflightPostEventAccess()) CGRequestPostEventAccess();
     [self retry:nil];
 }
 - (void)trust:(id)sender {
@@ -162,6 +163,7 @@
         case ACCESS: reason=@"请授权后退出并重新打开 NoteP"; break;
         case AMBIGUOUS_DEVICE: reason=@"请只连接一台 NoteP"; break;
         case BUSY: reason=@"请关闭其他 NoteP 副屏进程"; break;
+        case DISPLAY_LAYOUT: reason=@"请接通或唤醒 Mac 主屏，并关闭镜像显示"; break;
         default: reason=@"连接中断，请检查数据线和系统权限"; break;
     }
     int delay=retryDelay(&state);
@@ -194,9 +196,12 @@
     candidateID=nil;
     trust.hidden=YES;
     BOOL capture=CGPreflightScreenCaptureAccess();
-    BOOL input=AXIsProcessTrusted() && CGPreflightPostEventAccess();
+    BOOL ax=AXIsProcessTrusted();
+    BOOL input=ax && CGPreflightPostEventAccess();
     if(!eligible(state,child!=nil,capture && input)) {
-        [self show:!capture ? @"请允许屏幕录制并重新打开 NoteP" : @"请允许辅助功能并重新打开 NoteP"];
+        if(!capture) [self show:@"请允许屏幕录制并重新打开 NoteP"];
+        else if(!ax) [self show:@"设备控制（辅助功能）未生效，请重新添加 NoteP"];
+        else [self show:@"请点下方请求权限，允许发送输入事件"];
         return;
     }
     NSTask *task=[NSTask new];

@@ -2,6 +2,7 @@
 #import <AppKit/AppKit.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import "desktop.h"
+#include "daily.h"
 
 // These CoreGraphics classes are private. Resolve by name on supported Macs only.
 @protocol VirtualDisplayAPI
@@ -72,7 +73,7 @@ static BOOL independent(void) {
 @end
 static DesktopFrames *sink;
 
-void startDesktop(void) {
+void startDesktop(bool localPointer) {
     @autoreleasepool {
         requireDesktop(CGPreflightScreenCaptureAccess(),@"Screen recording permission required");
         id<VirtualDisplayAPI> spec=[NSClassFromString(@"CGVirtualDisplayDescriptor") new];
@@ -93,7 +94,10 @@ void startDesktop(void) {
         requireDesktop([display applySettings:settings],@"Cannot set portrait mode");
         [mode release]; [(NSObject *)settings release];
         for(int i=0;i<50 && !independent();i++) pump(.05);
-        requireDesktop(independent(),@"Expected an independent secondary display");
+        if(!independent()) {
+            fprintf(stderr,"NoteP needs a separate active Mac display with mirroring off.\n");
+            exit(DISPLAY_LAYOUT);
+        }
         CGDirectDisplayID target=display.displayID;
         NSDictionary *options=@{(id)kCGDisplayShowDuplicateLowResolutionModes:@YES};
         CFArrayRef modes=CGDisplayCopyAllDisplayModes(target,(CFDictionaryRef)options);
@@ -133,7 +137,7 @@ void startDesktop(void) {
         SCStreamConfiguration *cfg=[SCStreamConfiguration new];
         cfg.width=1404; cfg.height=1872; cfg.minimumFrameInterval=CMTimeMake(1,10);
         cfg.pixelFormat=kCVPixelFormatType_32BGRA;
-        cfg.queueDepth=3; cfg.showsCursor=YES; cfg.capturesAudio=NO;
+        cfg.queueDepth=3; cfg.showsCursor=!localPointer; cfg.capturesAudio=NO;
         frames=dispatch_queue_create("local.notep.frames",DISPATCH_QUEUE_SERIAL);
         sink=[DesktopFrames new];
         capture=[[SCStream alloc] initWithFilter:filter configuration:cfg delegate:sink];
@@ -196,6 +200,7 @@ static pid_t owner;
 static GestureState gestureState;
 static CGPoint startPoint,lastDrag;
 static bool pressed, scrolling, reporting, refused;
+static int clickCount=1;
 void enableControlReporting(void) { reporting=true; }
 static void targetStatus(bool ok) {
     if(refused==!ok) return;
@@ -213,13 +218,38 @@ static BOOL validDisplay(void) {
     CGRect b=CGDisplayBounds(display.displayID);
     return b.size.width==702 && b.size.height==936;
 }
-static AXUIElementRef windowAt(CGPoint point) {
+TouchPoint desktopPointer(void) {
+    if(!validDisplay()) return (TouchPoint){-1,-1};
+    CGEventRef event=CGEventCreate(NULL);
+    if(!event) return (TouchPoint){-1,-1};
+    CGPoint p=CGEventGetLocation(event);
+    CFRelease(event);
+    CGRect b=CGDisplayBounds(display.displayID);
+    return pointerPosition(p.x,p.y,b.origin.x,b.origin.y);
+}
+static AXUIElementRef windowAt(CGPoint point, bool *readingArea) {
     AXUIElementRef system=AXUIElementCreateSystemWide(), item=NULL, window=NULL;
     AXUIElementSetMessagingTimeout(system,.15);
     AXUIElementCopyElementAtPosition(system,point.x,point.y,&item);
     CFRelease(system);
     if(item) {
         AXUIElementSetMessagingTimeout(item,.15);
+        if(readingArea) {
+            // PDFKit exposes its page as a group in a scroll area. Avoid
+            // treating window titles, links or buttons as selectable text.
+            CFTypeRef role=NULL,parentRole=NULL;
+            AXUIElementRef parent=NULL;
+            AXUIElementCopyAttributeValue(item,kAXRoleAttribute,&role);
+            AXUIElementCopyAttributeValue(item,kAXParentAttribute,(CFTypeRef *)&parent);
+            if(parent) AXUIElementCopyAttributeValue(parent,kAXRoleAttribute,&parentRole);
+            *readingArea=role && (CFEqual(role,kAXTextAreaRole) ||
+                CFEqual(role,kAXTextFieldRole) || CFEqual(role,CFSTR("AXWebArea")) ||
+                (CFEqual(role,kAXStaticTextRole) && parentRole && !CFEqual(parentRole,kAXWindowRole)) ||
+                (CFEqual(role,kAXGroupRole) && parentRole && CFEqual(parentRole,kAXScrollAreaRole)));
+            if(role) CFRelease(role);
+            if(parentRole) CFRelease(parentRole);
+            if(parent) CFRelease(parent);
+        }
         AXUIElementCopyAttributeValue(item,kAXWindowAttribute,(CFTypeRef *)&window);
         // An accessible hit can be the window itself, with no parent window.
         if(!window) {
@@ -234,7 +264,7 @@ static AXUIElementRef windowAt(CGPoint point) {
 }
 static BOOL sameHit(CGPoint point) {
     if(!targetWindow || owner<=0) return NO;
-    AXUIElementRef current=windowAt(point);
+    AXUIElementRef current=windowAt(point,NULL);
     BOOL ok=current && CFEqual(current,targetWindow);
     if(current) CFRelease(current);
     return ok;
@@ -245,11 +275,29 @@ static BOOL confirmedWindow(bool startHit,bool endHit,bool needsFocus) {
     AXUIElementRef app=AXUIElementCreateApplication(owner), window=NULL;
     AXUIElementSetMessagingTimeout(app,.15);
     AXUIElementCopyAttributeValue(app,kAXFocusedWindowAttribute,(CFTypeRef *)&window);
+    CFTypeRef active=NULL;
+    AXUIElementCopyAttributeValue(app,kAXFrontmostAttribute,&active);
     BOOL ok=targetMatches(startHit,endHit,needsFocus,window && CFEqual(window,targetWindow),
-        [NSWorkspace sharedWorkspace].frontmostApplication.processIdentifier==owner);
+        active && CFEqual(active,kCFBooleanTrue));
+    if(active) CFRelease(active);
     if(window) CFRelease(window);
     CFRelease(app);
     return ok;
+}
+// Only activate the particular document window under a deliberate long press.
+// Recheck both focus and hit after activation before synthesizing any input.
+static bool focusDocument(void) {
+    if(!targetWindow || owner<=0 || !sameHit(startPoint)) return false;
+    AXUIElementRef app=AXUIElementCreateApplication(owner);
+    AXUIElementSetMessagingTimeout(app,.15);
+    AXUIElementSetAttributeValue(app,kAXFrontmostAttribute,kCFBooleanTrue);
+    CFRelease(app);
+    AXUIElementPerformAction(targetWindow,kAXRaiseAction);
+    for(int i=0;i<4;i++) {
+        pump(.015);
+        if(confirmedWindow(true,true,true)) return sameHit(startPoint);
+    }
+    return false;
 }
 static BOOL safePoint(CGPoint p) {
     return validDisplay() && CGRectEqualToRect(initialBounds,CGDisplayBounds(display.displayID)) &&
@@ -259,7 +307,7 @@ static bool mouse(CGEventType type,CGPoint p) {
     CGEventRef event=CGEventCreateMouseEvent(NULL,type,p,kCGMouseButtonLeft);
     if(!event) return false;
     CGEventSetFlags(event,0);
-    CGEventSetIntegerValueField(event,kCGMouseEventClickState,1);
+    CGEventSetIntegerValueField(event,kCGMouseEventClickState,clickCount);
     if(safePoint(p)) CGEventPost(kCGHIDEventTap,event);
     else if(type==kCGEventLeftMouseUp && owner>0) CGEventPostToPid(owner,event);
     else { CFRelease(event); return false; }
@@ -288,6 +336,7 @@ void cancelControl(void) {
     if(scrolling) scrollAtTarget(0,kCGScrollPhaseEnded);
     scrolling=false;
     if(pressed) mouse(kCGEventLeftMouseUp,lastDrag);
+    clickCount=1;
     pressed=false;
     gestureState.state=REST;
     if(targetWindow) CFRelease(targetWindow);
@@ -311,7 +360,7 @@ void control(Input input,double now) {
         case BEGIN:
             initialBounds=b;
             startPoint=p;
-            targetWindow=windowAt(p);
+            targetWindow=windowAt(p,NULL);
             if(targetWindow) AXUIElementGetPid(targetWindow,&owner);
             if(!targetWindow || owner<=0) { targetStatus(false); cancelControl(); return; }
             break;
@@ -345,12 +394,27 @@ void control(Input input,double now) {
             scrollAtTarget(delta,scrolling ? kCGScrollPhaseChanged : kCGScrollPhaseBegan);
             scrolling=true;
             break;
-        case GRAB:
-            if(!confirmedWindow(sameHit(startPoint),true,true) || !mouse(kCGEventLeftMouseDown,startPoint)) {
+        case GRAB: {
+            bool text=false;
+            AXUIElementRef hit=windowAt(startPoint,&text);
+            BOOL matches=hit && CFEqual(hit,targetWindow);
+            if(hit) CFRelease(hit);
+            if(!matches || !safePoint(startPoint) ||
+               (!confirmedWindow(matches,true,true) && !(text && focusDocument()))) {
                 targetStatus(false); cancelControl(); return;
             }
+            // A stationary hold on a button must not activate it on release.
+            if(!text && (input.action==HOLD || CGPointEqualToPoint(startPoint,p))) {
+                gestureState.state=PENDING;
+                if(input.action==UP) cancelControl();
+                break;
+            }
+            clickCount=text ? 2 : 1;
+            if(!mouse(kCGEventLeftMouseDown,startPoint)) { cancelControl(); return; }
             targetStatus(true);
+            if(input.action==HOLD || CGPointEqualToPoint(startPoint,p)) break;
             // fall through
+        }
         case DRAG:
             if(!pressed || !mouse(kCGEventLeftMouseDragged,p)) { cancelControl(); return; }
             break;

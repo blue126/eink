@@ -2,12 +2,13 @@
 #include <CoreVideo/CoreVideo.h>
 
 #include "sampling.h"
+#include "touch.h"
 
-void startDesktop(void);
+void startDesktop(bool localPointer);
+TouchPoint desktopPointer(void);
 CVPixelBufferRef copyDesktopFrame(CVPixelBufferRef previous, enum Change *change);
 void stopDesktop(void);
 
-#include "touch.h"
 bool canControl(void);
 void checkControl(double now);
 void cancelControl(void);

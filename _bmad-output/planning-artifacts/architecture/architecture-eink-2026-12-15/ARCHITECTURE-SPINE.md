@@ -63,7 +63,7 @@ Decision rules live in the tested units. `Output` and `Refresh` also perform the
 
 - **Binds:** CAP-3, CAP-5; `host.m`, `Wire.java`, `Output.java`, `touch.h`
 - **Prevents:** ACKs, touches or keep-alives from an earlier session acting on the current one.
-- **Rule:** Each session starts with a nonzero random challenge in a lone 10-byte write. Every NoteP→Mac message after HELLO carries that epoch; the Mac accepts only the latest. NoteP drops queued output for an ended epoch and discards transfers read before a challenge on a reopened descriptor.
+- **Rule:** Each session starts with a nonzero random challenge in a lone 10-byte Mac→NoteP write. Every NoteP→Mac message after HELLO carries that epoch; the Mac accepts only the latest. NoteP drops queued output for an ended epoch and discards transfers read before a challenge on a reopened descriptor.
 
 ### AD-4 — Wire protocol ships lockstep [ADOPTED]
 
@@ -75,7 +75,7 @@ Decision rules live in the tested units. `Output` and `Refresh` also perform the
 
 - **Binds:** `host.m`, `Wire.java`, `Main.java`
 - **Prevents:** Android 6 accessory reads stalling or merging messages.
-- **Rule:** Each bulk write is at most 16383 bytes and never a multiple of 512 bytes; only a challenge is a lone 10-byte write. The receiver reassembles by message length, caps a frame at 1 MiB and never calls FIONREAD.
+- **Rule:** Each bulk write is at most 16383 bytes and never a multiple of 512 bytes. Mac→NoteP, a lone 10-byte transfer is always a challenge, even mid-frame, so no other Mac message may be exactly 10 bytes. The receiver reassembles by message length, caps a frame at 1 MiB and never calls FIONREAD.
 
 ### AD-6 — Coordinates are native pixels on the wire [ADOPTED]
 
@@ -87,7 +87,7 @@ Decision rules live in the tested units. `Output` and `Refresh` also perform the
 
 - **Binds:** CAP-1, CAP-3, CAP-4; `desktop.m`, `host.m`, `app.m`, `daily.h`
 - **Prevents:** a tablet touch clicking or paging the main screen, or an unconfirmed device controlling the desktop.
-- **Rule:** At touch-down the hit window must lie on the virtual display and becomes the target. While a button is held, the target must stay focused and the pointer must stay on the virtual display, or the gesture is cancelled. A mouse-up may go straight to the target's process when the point is unsafe, and the supervisor may send one after a helper exits. Only `app.m` writes `TrustedNoteP` (lowercase hex SHA-256 of the USB serial), after a matching `VERIFIED`. `video daily` for an untrusted device prints `PAIR` and exits; the CLI falls back to view-only.
+- **Rule:** At touch-down the hit window must lie on the virtual display and becomes the target. While a gesture is active, the start point must stay on the virtual display and a held button's target must stay focused, or the gesture is cancelled. Each synthetic event is posted only at a point on the virtual display; otherwise it is dropped, except a mouse-up, which goes to the target's process. The supervisor may send one mouse-up after a helper exits. Across the AOA switch the re-enumerated device must keep the same bus, port path and serial digest (`sameUSB`). Only `app.m` writes `TrustedNoteP` (lowercase hex SHA-256 of the USB serial), after a matching `VERIFIED`. `video daily` for an untrusted device prints `PAIR` and exits; the CLI falls back to view-only.
 
 ### AD-8 — Daily path needs no ADB, Wi-Fi or root [ADOPTED]
 
@@ -159,36 +159,6 @@ Decision rules live in the tested units. `Output` and `Refresh` also perform the
 poc/
   aoa/      # M0 AOA echo prototype; transport regression baseline
   video/
-    app.m          # menu supervisor (AD-2, AD-3)
-    host.m         # helper: USB, AOA, encode, session loop
-    desktop.m/.h   # virtual display, capture, synthetic input
-    touch.h daily.h sampling.h   # Mac pure rules
-    Main.java      # NoteP Activity and USB lifecycle
-    Wire Output Touch Refresh UsbState .java   # NoteP pure rules
-    tests/         # run.sh drives all automated tests
-    build.sh sign-mac.sh
-```
-
-```mermaid
-flowchart TB
-  subgraph Mac["Mac (host, power)"]
-    Login["Login item (optional)<br/>SMAppService"] -.-> NoteP_app["~/Applications/NoteP.app"]
-  end
-  subgraph Tablet["BOOX Note Plus"]
-    APK["local.notep.video<br/>video.apk"]
-  end
-  NoteP_app -- "USB 2.0 AOA, 18d1:2d00/2d01" --> APK
-  Build["build.sh on this Mac<br/>OUT=/private/tmp/eink-m1"] -->|install| NoteP_app
-  Build -->|adb install -r| APK
-  BW[("Bitwarden<br/>video.p12")] -->|restore before build| Build
-```
-
-## Structural Seed
-
-```text
-poc/
-  aoa/      # M0 AOA echo prototype; transport regression baseline
-  video/
     app.m          # menu supervisor (AD-2)
     host.m         # helper: USB, AOA, encode, session loop
     desktop.m/.h   # virtual display, capture, synthetic input
@@ -215,7 +185,7 @@ flowchart TB
 
 ## Deferred
 
-- **Protocol version negotiation** — lockstep install (AD-5) covers a single user; revisit if the two apps ever ship separately.
+- **Protocol version negotiation** — lockstep install (AD-4) covers a single user; revisit if the two apps ever ship separately.
 - **Other devices, Android versions or wireless transport** — out of scope; no transport or device abstraction.
 - **Lossless still frames and glyph-edge work** — investigation closed 2026-12-15; reopen via the clarity research.
 - **HEVC** — decoder listed but untested.

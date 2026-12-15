@@ -1,52 +1,119 @@
-# eink｜BOOX Note Plus 有线墨水屏副屏
+# eink — BOOX Note Plus as a wired Mac e-ink display
 
-立项于 2026-12-14。**已验证 Mac 独立竖屏桌面、PDF 显示和断开后的窗口回收。NoteP 已完成原生分辨率 1404 × 1872 的 5 分钟视频测试。**
+[中文说明](README.zh-CN.md)
 
-开发环境见 [BMAD 项目还原说明](_bmad/README.md)。
+Turn an old **BOOX Note Plus** e-ink tablet into a portrait second display for a Mac, over **one USB cable**. Drag a PDF or calibre window onto it, then tap, scroll and turn pages with your finger. No Wi-Fi, no ADB and no root at runtime.
 
-## 目标体验
+The Mac creates an independent 702 × 936 pt (1404 × 1872 px) virtual display, captures it with ScreenCaptureKit, encodes it as H.264 and streams it over USB Android Open Accessory (AOA). The tablet decodes it with its hardware decoder and sends raw touches back. The Mac turns them into clicks, scrolling, page turns and drags.
 
-一根 USB 数据线连接 Mac 和 Note Plus。Mac 创建独立的竖屏桌面，用户能将 calibre 或 PDF 窗口拖过去阅读，用手指点击、翻页、滚动。首次授权后，日常使用争取做到插线即连，无需 Wi-Fi、ADB 转发或手动运行补偿脚本。
+## Status
 
-## 使用 NoteP
+Working daily setup, tested on one device. Version 2.3.1 has passed hardware acceptance on the author's tablet:
 
-按[构建与安装说明](poc/video/README.md)配套安装 NoteP.app 和 video.apk。运行 Mac 菜单栏应用，允许屏幕录制和辅助功能，接线后在菜单确认设备，并在 NoteP 允许 USB 配件。需要登录时自动启动可勾选“登录时打开”，再次点击关闭。日常连接无测试计时，自动识别普通 USB 和配件模式。
+- Login item starts the menu app; one instance; permissions survive a reboot.
+- Cable unplug and replug, Mac sleep and wake, and three replugs with USB debugging and Wi-Fi **off** all recover without manual steps.
+- Single-finger tap, scroll, page turn and long-press drag in PDF readers and calibre.
 
-把文档拖到 NoteP USB 副屏。单指轻点选中文档，上下滑动滚动，左滑下一页，右滑上一页，按住半秒再移动拖动。翻页仅发给副屏触点下的焦点窗口。断线或睡眠后应用会重新等待连接，菜单提供状态、停止和重试入口。
+Known limits are listed [below](#known-limitations).
 
-手势和连接恢复需按[实机验证步骤](poc/video/README.md#验证)复核，尤其是关闭调试与 Wi-Fi 后的三轮插拔和唤醒。触控和自动恢复的代码已加入，以下勾选项记录实机验收进度。USB 排查保留 [M0 原型](poc/aoa/README.md)。
+## How it works
 
-## 实机基线
+```mermaid
+flowchart LR
+  subgraph Mac
+    App["Menu bar app<br/>supervises connections"] -->|one process per connection| Helper["video daily<br/>virtual display · capture · H.264 · input"]
+  end
+  subgraph Tablet["BOOX Note Plus"]
+    Recv["NoteP Video<br/>MediaCodec decode · touch"]
+  end
+  Helper -->|"USB AOA: video frames, pointer"| Recv
+  Recv -->|"raw touches, frame ACKs"| Helper
+```
 
-| 项目 | 实测结果 |
+- **The Mac decides, the tablet reports.** Gesture recognition, target checks and frame pacing all live on the Mac. The tablet only renders and reports touches.
+- **One process per connection.** A long-lived menu bar app starts a fresh helper for every connection and retries with backoff when it exits.
+- **E-ink friendly.** Identical frames are suppressed, and the app never forces a full refresh.
+
+Design details: [architecture spine](_bmad-output/planning-artifacts/architecture/architecture-eink-2026-12-15/ARCHITECTURE-SPINE.md) (English) and [explainer](_bmad-output/planning-artifacts/architecture/architecture-eink-2026-12-15/ARCHITECTURE-EXPLAINER.md) (Chinese).
+
+## Requirements
+
+| | Tested |
 |---|---|
-| Mac | Apple Silicon，macOS 27.2.1，已有 Xcode 和 Homebrew libusb |
-| 电子书 | BOOX Note Plus，代号 NoteP，RK3288，2 GB 内存，32 位 ARMv7 |
-| 系统 | Android 6.0.1 / API 23，BOOX 3.3.2 构建 8706，已安装 Magisk 30.7 |
-| 屏幕 | 竖屏 1404 × 1872，比例 3∶4。系统报告 20 Hz，墨水屏实际刷新表现待测 |
-| 解码器 | 系统列出 OMX.rk.video_decoder.avc 和 OMX.rk.video_decoder.hevc，已实测 AVC，HEVC 待验证 |
-| USB | Mac 充当主机并供电。AOA 2.0 握手后，设备从 2207:0011 切换到 18d1:2d01。接口 0 承载 AOA，接口 1 用于 ADB |
+| Tablet | BOOX Note Plus (RK3288, 32-bit ARMv7), Android 6.0.1 / API 23, BOOX firmware 3.3.2 |
+| Mac | Apple Silicon, macOS 27.2.1 |
+| Cable | USB data cable; the Mac is the USB host and powers the tablet |
+| Build tools | Xcode command line tools, Homebrew `libusb`, JDK 17, Android SDK Platform 23 and Build Tools 35.0.0, `adb` for installing |
+| Signing | An Apple Development certificate in your keychain (free with an Apple ID in Xcode) |
 
-[M0 实测](poc/aoa/README.md)中，Mac 与平板均确认 **40/40 轮 SHA-256 校验通过**。测试帧长 127、1021、4093、8191、16381 字节，各 8 轮。每方向共 238,504 字节，Mac 从收到开场消息起计时 0.123 秒。该结果只验证短时通信，不能推断持续视频带宽、端到端延迟或充电速度。
+Other BOOX models or Android versions are untested. The tablet must support USB accessory mode.
 
-普通 Android 应用通过系统 USB 配件授权即可收发。测试结束后已卸载测试应用，当时用 Root 恢复了 MTP + ADB。还要验证关闭 USB 调试后能否独立使用，以及正常拔插能否恢复。复测前在干净副本构建 APK。重新编译需要按 [build.sh](poc/aoa/build.sh) 的相对路径配置 JDK 17、Android 23 平台及 Build Tools 35.0.0。原测试签名私钥未复制。
+## Build and install
 
-## 技术选型
+From the repository root:
 
-- **优先评估 [Spanly](https://github.com/caigenix/spanly)**。Mac 端已有[虚拟显示器](https://github.com/caigenix/spanly/blob/main/src/platform/mac/display.cpp)、[USB 配件传输](https://github.com/caigenix/spanly/blob/main/src/core/usb.cpp)和[公开协议](https://github.com/caigenix/spanly/blob/main/docs/PROTOCOL.md)，支持竖屏与触控。先核对现有客户端兼容性，必要时单独实现 API 23 接收端。桌面端采用 GPL-3.0-or-later，复用源码时注意分发义务。
-- **备选参考 [Screenlet macOS](https://github.com/DavideLoconte/Screenlet-macos) 和 [Companion](https://github.com/DavideLoconte/Screenlet-companion)**。两端采用 MIT。现有 Android 工程要求 API 33 且限定横屏，适合参考解码和输入逻辑。
-- **USB 基线**遵循 [Android Open Accessory](https://source.android.com/docs/core/interaction/accessories/aoa)。现有 Mac 程序只匹配本机测试过的产品编号。当前实现核对单台设备身份并避开 512 字节整数倍的 USB 写入。
+```sh
+brew install libusb openjdk@17
+brew install --cask android-platform-tools
+export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
+export ANDROID_JAR="$HOME/Library/Android/sdk/platforms/android-23/android.jar"
+export BUILD_TOOLS="$HOME/Library/Android/sdk/build-tools/35.0.0"
+export OUT=/private/tmp/eink-m1
+bash poc/video/tests/run.sh
+bash poc/video/build.sh
+```
 
-## 建议验收顺序
+Install Platform 23 and Build Tools 35.0.0 into `~/Library/Android/sdk` with Android Studio's SDK Manager or `sdkmanager "platforms;android-23" "build-tools;35.0.0"`. The build writes `NoteP.app` and `video.apk` to `$OUT`. The app's menus and messages are in Chinese.
 
-- [x] M0 双向通信。两端校验全部通过，使用真实 USB 配件数据通道。
-- [x] M1 连续视频。运行 5 分钟，文字可读、圆形比例正确、四角可见，延迟不持续增长。记录帧率、丢帧、CPU、内存和延迟。
-- [x] M2 独立桌面。通过 ScreenCaptureKit 只捕获目标副屏，PDF 窗口可移入，竖屏铺满无拉伸，断开后窗口能找回。
-- [ ] M3 触控。用有效画面区域归一化坐标，映射至 Mac 副屏逻辑坐标。验证四角、中心、拖动、翻页和滚动，覆盖 HiDPI 及多屏负坐标。
-- [ ] M4 日常使用。测试冷启动、反复拔插和睡眠唤醒，验证无需 Root、ADB 或 Wi-Fi。静止时减少重复刷新，比较清晰度和残影。
+1. Copy `$OUT/NoteP.app` to `~/Applications/` and open it. Allow **Screen Recording** and **Accessibility** when asked.
+2. Turn on USB debugging on the tablet once, then run `adb install -r $OUT/video.apk`.
+3. Plug in the tablet. Choose **信任 NoteP …** (trust NoteP) in the menu and allow the USB accessory on the tablet.
+4. Optional: turn on **登录时打开** (open at login) in the menu. You can now turn USB debugging off.
 
-## 之前的实测与取舍
+**Keep your APK signing key.** `build.sh` creates `$OUT/video.p12` on first build, and an APK signed with a different key cannot update the installed app. Back it up outside the repository; `/private/tmp` is cleared on reboot. See [poc/video/README.md](poc/video/README.md) for build details, signing and diagnostics (Chinese).
 
-spacedesk 的 Wi-Fi 横屏可用，强制竖屏后画面压缩，裁切补偿又造成触控错位。SlothMon 支持竖屏和触控，但浏览器回退到 MJPEG 后负载高、延迟明显，曾出现整机无响应，原因未确定，现已卸载。
+## Usage
 
-HDMI 采集卡需要 NoteP 做 USB 主机。此前 RK818 空载短测未观察到升压达标。AOA 由 Mac 做主机，首版无需改电源寄存器、刷固件或拆屏。
+Drag a document window onto the NoteP display.
+
+| Gesture | Action |
+|---|---|
+| Tap | Click and focus the window |
+| Swipe up or down | Scroll |
+| Swipe left / right | Next / previous page |
+| Hold ½ s, then move | Drag; on text, select by word |
+
+Page turns go only to the focused window under your finger on the NoteP display. The menu shows connection status, and has stop, retry and quit.
+
+## Known limitations
+
+- Tested on a single BOOX Note Plus and a single Mac.
+- Uses the private macOS `CGVirtualDisplay` API and Onyx's hidden refresh API. A macOS or firmware update may break them.
+- Unplugging the cable while the Mac is asleep once reset the tablet. It recovered on replug; the cause is unknown.
+- Switching the tablet to MTP while NoteP runs is undone: the Mac switches it back to video mode.
+- With USB debugging on, each USB mode switch waits about 10 s for the tablet's USB stack.
+- `Info.plist` declares macOS 13.0, but builds target the macOS you build on.
+- Small text may show slight edge artifacts compared with native e-ink rendering.
+
+## Repository layout
+
+| Path | Contents |
+|---|---|
+| `poc/video/` | The app: Mac host and menu app (`*.m`, `*.h`), Android receiver (`*.java`), tests, build scripts |
+| `poc/aoa/` | M0 AOA echo prototype, kept as a USB transport baseline |
+| `_bmad-output/` | Specs, acceptance records, architecture and research, written with the [BMAD Method](https://github.com/bmad-code-org/BMAD-METHOD) |
+| `_bmad/`, `.claude/`, `.agent/`, `AGENTS.md` | AI-agent development setup used to build this project |
+
+## Background
+
+The author first tried existing options. spacedesk over Wi-Fi works in landscape, but forced portrait squeezes the image and misplaces touches. A browser-based display fell back to MJPEG and overloaded the tablet. An HDMI capture card would need the tablet to act as a USB host. USB AOA keeps the Mac as host and needs no firmware changes.
+
+[Spanly](https://github.com/caigenix/spanly) (GPL-3.0) inspired the virtual-display approach, and this project borrows a subset of its public message framing; no Spanly code is included. [Screenlet](https://github.com/DavideLoconte/Screenlet-macos) (MIT) was used as a reference.
+
+## Disclaimer
+
+This is an independent hobby project, not affiliated with or endorsed by Onyx International (BOOX) or Apple. It relies on private and undocumented APIs. Use at your own risk.
+
+## License
+
+[Apache License 2.0](LICENSE). The vendored BMAD files under `_bmad/` keep their own [MIT license](_bmad/LICENSE).

@@ -152,35 +152,26 @@ NoteP 关闭 USB 调试和 Wi-Fi，不用 ADB、终端或补偿脚本，物理�
 
 2026-12-15 在同一台 Mac 上完成固定签名 2.0 到 2.1 的原位升级。主程序和视频进程的代码哈希均发生变化，两个版本通过双向身份检查。升级后未重新授权，菜单恢复“已连接，可触控”，平板确认收到首帧。尚未验证证书续期后的升级。
 
-### Android 签名备份
+### Android 签名密钥
 
-NoteP 已安装的 APK 由构建输出目录中的 `video.p12` 签名。文件缺失时 `build.sh` 会生成新密钥，新 APK 无法覆盖安装，只能先卸载。密钥不进入 Git。
+已安装的 APK 由构建输出目录中的 `video.p12` 签名。文件缺失时 `build.sh` 会生成新密钥；换了密钥的 APK 无法覆盖安装，只能先在 NoteP 上卸载再装，并重新允许一次 USB 配件。Android 6 不支持签名密钥轮换。
 
-2026-12-15 换用有效期 30 年的密钥，到 2056-12-07 为止。Android 6 不支持签名密钥轮换，因此在 NoteP 上卸载旧版后安装 2.3.1，并重新允许一次 USB 配件。新密钥保存在用户的 Bitwarden 安全笔记“NoteP Video APK signing key (30y, 2026-12-15)”，条目 ID `03a7c2ea-369f-4d60-992c-b52100681e1a`。笔记以 base64 保存文件，并记录别名 `video`、密码 `android`。备份后已从 Bitwarden 取回核对哈希。
-
-| 项目 | SHA-256 |
-|---|---|
-| `video.p12` 文件 | `997d240c05a50273dec7d229ea1f4f11f1049881ec3481f4664906f0f66bf6e9` |
-| APK 签名证书 | `7146e6d350baff60c44c8b0ce4d6b61dd5ff100fa0e14d335f0670415c5700c5` |
-
-旧密钥（证书 `d6088209…efba30`，原定 2027-12-14 到期）已停用，Bitwarden 旧条目 `abd01ca8-943e-4bbb-bf12-b5210036ecb5` 仅作存档。旧密钥曾完整显示在 Claude 对话记录中，新密钥未在对话中出现。
-
-构建前若输出目录缺少密钥，在终端解锁 Bitwarden 后恢复并核对，最后锁定。`bw unlock --raw` 只把会话密钥写入环境变量，不在屏幕显示。需要输入主密码的命令要直接在终端里运行。
+首次构建生成的 `video.p12` 别名为 `video`、密码为 `android`，默认有效期 1 年。Android 安装时不检查证书是否过期，但建议生成长期密钥，例如：
 
 ```sh
-export BW_SESSION="$(bw unlock --raw)"
-bw get notes 03a7c2ea-369f-4d60-992c-b52100681e1a | sed -n '/^base64:/,$p' | tail -n +2 | base64 -D > "$OUT/video.p12"
-shasum -a 256 "$OUT/video.p12"
-bw lock
+keytool -genkeypair -storetype PKCS12 -keystore "$OUT/video.p12" -storepass android \
+  -alias video -dname 'CN=NoteP Video' -keyalg RSA -keysize 3072 -validity 10950
 ```
 
-哈希与上表不符时停止构建。用 `apksigner verify --print-certs` 检查新 APK，证书摘要应与上表一致。修改条目时在 `bw edit` 或 `bw create` 后加 `> /dev/null`，避免输出密钥内容。Mac 端 Apple Development 证书 2027-09-24 到期，需在 Xcode 中续期，届时用 `NOTEP_SIGN_IDENTITY` 指定新指纹。
+密钥不进入 Git。把 `video.p12` 备份到仓库外，例如密码管理器，并记下文件 SHA-256。`$OUT` 默认位于 `/private/tmp`，重启后会清空，每次构建前先把备份放回 `$OUT/video.p12` 并核对哈希，再用 `apksigner verify --print-certs` 确认证书摘要不变。使用 Bitwarden CLI 时，需要输入主密码的命令要直接在终端里运行，修改条目时在 `bw edit` 或 `bw create` 后加 `> /dev/null`，避免输出密钥内容。
+
+Mac 端签名需要钥匙串中的 Apple Development 证书，有效期 1 年，到期前在 Xcode 中续期，再用 `NOTEP_SIGN_IDENTITY` 指定新指纹。
 
 ### 工具与命令
 
 Mac 需要 Xcode、Homebrew libusb、JDK 17、Android SDK Platform 23 和 Build Tools 35.0.0。真机安装和采集日志需要 adb。以下命令从仓库根目录运行。
 
-2026-12-15 起本机工具放在重启后仍保留的位置。JDK 17 由 `brew install openjdk@17` 安装，未链接到系统 Java，`/usr/libexec/java_home` 找不到它，需直接指定路径。Platform 23 和 Build Tools 35.0.0 取自 Google 官方 `repository2-3.xml` 所列的 `platform-23_r03.zip` 和 `build-tools_r35_macosx.zip`，按 SHA-1 校验后解压到 `~/Library/Android/sdk`。
+本机工具建议放在重启后仍保留的位置。JDK 17 由 `brew install openjdk@17` 安装，未链接到系统 Java，`/usr/libexec/java_home` 找不到它，需直接指定路径。Platform 23 和 Build Tools 35.0.0 取自 Google 官方 `repository2-3.xml` 所列的 `platform-23_r03.zip` 和 `build-tools_r35_macosx.zip`，按 SHA-1 校验后解压到 `~/Library/Android/sdk`。
 
 ```sh
 export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
@@ -190,7 +181,7 @@ export OUT=/private/tmp/eink-m1
 bash poc/video/build.sh
 ```
 
-`$OUT` 位于 `/private/tmp`，macOS 重启后会清空，构建产物、2.2 备份和 `video.p12` 随之丢失。已安装的应用不受影响。每次重启后构建前，先按上节从 Bitwarden 恢复 `video.p12` 并核对哈希，否则脚本会生成新密钥。
+`$OUT` 位于 `/private/tmp`，macOS 重启后会清空，构建产物和 `video.p12` 随之丢失。已安装的应用不受影响。每次重启后构建前，先按上节恢复 `video.p12` 并核对哈希，否则脚本会生成新密钥。
 
 也可将解压后的工具放在 `$OUT` 下，使用默认的 `jdk/Contents/Home`、`android-6.0/android.jar` 和 `android-15/`。构建脚本在输出目录生成 Mac 应用、命令行程序、APK、临时编译目录和调试签名 `video.p12`。更新已安装的 APK 需要保留相同签名。
 

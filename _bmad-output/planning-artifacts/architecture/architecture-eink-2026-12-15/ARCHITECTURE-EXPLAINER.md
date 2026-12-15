@@ -84,14 +84,14 @@ sequenceDiagram
 
 ```mermaid
 flowchart LR
-  BW[("Bitwarden<br/>video.p12")] -->|每次重启后先恢复并核对哈希| OUT["/private/tmp/eink-m1"]
+  BW[("密钥备份<br/>video.p12")] -->|每次重启后先恢复并核对哈希| OUT["/private/tmp/eink-m1"]
   SDK["JDK 17 · Android SDK<br/>Homebrew / ~/Library"] --> Build["poc/video/build.sh"]
   OUT --> Build
   Build --> MacApp["NoteP.app<br/>退出旧版 → 替换 ~/Applications → 启动"]
   Build --> APK["video.apk<br/>adb install -r（需开调试）"]
 ```
 
-两端签名必须保持不变（AD-10）：Mac 端复用已安装应用的证书，平板端用备份在 Bitwarden 的 `video.p12`。构建输出在 `/private/tmp`，重启会被清空；脚本缺密钥时会生成新密钥，导致无法覆盖安装，所以每次构建前都要先手动恢复并核对哈希。构建只产出文件，安装是手动步骤。
+两端签名必须保持不变（AD-10）：Mac 端复用已安装应用的证书，平板端用备份在仓库外的 `video.p12`。构建输出在 `/private/tmp`，重启会被清空；脚本缺密钥时会生成新密钥，导致无法覆盖安装，所以每次构建前都要先手动恢复并核对哈希。构建只产出文件，安装是手动步骤。
 
 ## 六、还没定的事 / Open questions
 

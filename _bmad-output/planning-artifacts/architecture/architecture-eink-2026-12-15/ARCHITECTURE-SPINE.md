@@ -105,7 +105,7 @@ Decision rules live in the tested units. `Output` and `Refresh` also perform the
 
 - **Binds:** `build.sh`, `sign-mac.sh`
 - **Prevents:** an update that cannot install over the existing app or loses macOS permissions.
-- **Rule:** The Mac app reuses the installed app's certificate and passes the two-way designated-requirement check. Before every APK build, restore the backed-up `video.p12` from Bitwarden and check its hash; `build.sh` makes a new key if the file is missing, which would block in-place updates.
+- **Rule:** The Mac app reuses the installed app's certificate and passes the two-way designated-requirement check. Before every APK build, restore the backed-up `video.p12` from outside the repository and check its hash; `build.sh` makes a new key if the file is missing, which would block in-place updates.
 
 ### AD-11 — Login item is opt-in [ADOPTED]
 
@@ -176,7 +176,7 @@ flowchart TB
     APK["local.notep.video"]
   end
   NoteP_app -- "USB 2.0 AOA" --> APK
-  BW[("Bitwarden<br/>video.p12")] -.->|restore before build| Build["build.sh → $OUT<br/>NoteP.app, video.apk"]
+  BW[("key backup<br/>video.p12")] -.->|restore before build| Build["build.sh → $OUT<br/>NoteP.app, video.apk"]
   Build -.->|manual install| NoteP_app
   Build -.->|manual adb install -r| APK
 ```

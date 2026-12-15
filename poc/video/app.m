@@ -11,7 +11,7 @@
     HeldMouse held;
     NSTask *child;
     Supervisor state;
-    BOOL quitting;
+    BOOL quitting, menuOpen;
     NSTimeInterval nextTry;
 }
 @end
@@ -54,12 +54,14 @@
     [self poll:nil];
 }
 - (void)menuWillOpen:(NSMenu *)menu {
+    menuOpen=YES;
     SMAppServiceStatus s=SMAppService.mainAppService.status;
     login.state=s==SMAppServiceStatusEnabled ? NSControlStateValueOn :
         s==SMAppServiceStatusRequiresApproval ? NSControlStateValueMixed : NSControlStateValueOff;
     login.title=s==SMAppServiceStatusRequiresApproval ? @"登录时打开（等待系统批准，点击取消）" : @"登录时打开";
     toggle.title=state.enabled ? @"停止连接" : @"开始连接";
 }
+- (void)menuDidClose:(NSMenu *)menu { menuOpen=NO; }
 - (void)settings:(id)sender { [SMAppService openSystemSettingsLoginItems]; }
 - (void)login:(id)sender {
     NSError *error=nil;
@@ -194,6 +196,9 @@
     }
 }
 - (void)poll:(NSTimer *)timer {
+    // The timer also runs while the menu is open. Keep a pending trust
+    // choice visible until the user closes the menu.
+    if(menuOpen && !trust.hidden) return;
     if(!eligible(state,child!=nil,true) ||
        NSProcessInfo.processInfo.systemUptime<nextTry) return;
     candidateID=nil;

@@ -14,3 +14,6 @@ cc -std=c11 -Wall -Wextra -Werror touch.c -o "$work/touch"
 javac --release 8 -d "$work" ../Touch.java ../Output.java ../Wire.java TouchTest.java
 java -ea -cp "$work" local.notep.video.TouchTest > "$work/session"
 "$work/touch" < "$work/session"
+
+javac --release 8 -d "$work" ../UsbState.java UsbStateTest.java
+java -ea -cp "$work" local.notep.video.UsbStateTest

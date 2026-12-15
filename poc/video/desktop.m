@@ -110,23 +110,32 @@ void startDesktop(bool localPointer) {
             }
         }
         if(modes) CFRelease(modes);
-        CGRect bounds;
+        // Wait up to about 1 s for the mode and arrangement to settle,
+        // then log what the display reported before judging it.
+        CGRect bounds=CGRectZero;
         CGDisplayModeRef active=NULL;
+        bool sized=false, separate=false;
         for(int attempt=0;attempt<50;attempt++) {
+            if(active) CGDisplayModeRelease(active);
             bounds=CGDisplayBounds(target);
             active=CGDisplayCopyDisplayMode(target);
-            if(active && bounds.size.width==702 && bounds.size.height==936 &&
-               CGDisplayModeGetPixelWidth(active)==1404 &&
-               CGDisplayModeGetPixelHeight(active)==1872) break;
-            if(active) CGDisplayModeRelease(active);
-            active=NULL;
+            sized=active && bounds.size.width==702 && bounds.size.height==936 &&
+                CGDisplayModeGetPixelWidth(active)==1404 &&
+                CGDisplayModeGetPixelHeight(active)==1872;
+            separate=independent();
+            if(sized && separate) break;
             pump(.02);
         }
-        requireDesktop(active!=NULL && independent(),@"Unexpected display resolution or layout");
+        requireDesktop(active!=NULL,@"No active mode");
         printf("NoteP USB display %u at %.0f,%.0f logical %.0fx%.0f pixels %zux%zu\n",
                target,bounds.origin.x,bounds.origin.y,bounds.size.width,bounds.size.height,
                CGDisplayModeGetPixelWidth(active),CGDisplayModeGetPixelHeight(active));
         CGDisplayModeRelease(active);
+        if(!separate) {
+            fprintf(stderr,"NoteP needs a separate active Mac display with mirroring off.\n");
+            exit(DISPLAY_LAYOUT);
+        }
+        requireDesktop(sized,@"Unexpected display resolution");
 
         dispatch_semaphore_t sem=dispatch_semaphore_create(0);
         __block SCDisplay *screen=nil;

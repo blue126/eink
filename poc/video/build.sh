@@ -28,7 +28,7 @@ cd "$work"
 mkdir classes dex
 aapt2 compile --dir "$src/res" -o resources.zip
 aapt2 link -I "$jar" -o unsigned.apk --manifest "$src/AndroidManifest.xml" resources.zip
-javac -encoding UTF-8 --release 8 -classpath "$jar" -d classes "$src/Main.java" "$src/Refresh.java" "$src/Touch.java" "$src/Output.java" "$src/Wire.java"
+javac -encoding UTF-8 --release 8 -classpath "$jar" -d classes "$src/Main.java" "$src/Refresh.java" "$src/Touch.java" "$src/Output.java" "$src/Wire.java" "$src/UsbState.java"
 d8 --min-api 23 --lib "$jar" --output dex classes/local/notep/video/*.class
 zip -qj unsigned.apk dex/classes.dex
 zipalign -f 4 unsigned.apk aligned.apk

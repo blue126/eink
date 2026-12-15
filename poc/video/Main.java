@@ -193,11 +193,11 @@ public class Main extends Activity implements SurfaceHolder.Callback {
             reopen("USB 配件已变化，请检查连接和授权");
         }
     }
-    // Android 6 may still list the previous accessory after switching to
-    // MTP. Reopening that descriptor can block the next AOA request.
     static boolean accessoryReady(Intent state) {
-        return state==null || (state.getBooleanExtra("connected",false) &&
-            state.getBooleanExtra("configured",false) && state.getBooleanExtra("accessory",false));
+        return UsbState.accessoryReady(state!=null,
+            state!=null && state.getBooleanExtra("connected",false),
+            state!=null && state.getBooleanExtra("configured",false),
+            state!=null && state.getBooleanExtra("accessory",false));
     }
     void open(boolean retry) {
         if(!accessoryReady(registerReceiver(null,new IntentFilter(USB_STATE)))) {

@@ -51,7 +51,7 @@ Decision rules live in the tested units. `Output` and `Refresh` also perform the
 
 - **Binds:** CAP-1, CAP-2; `touch.h`, `desktop.m`, `Touch.java`, `Main.java`
 - **Prevents:** gesture meaning split across two release trains.
-- **Rule:** NoteP sends only raw actions (DOWN, MOVE, UP, CANCEL, HOLD) in native pixels with elapsed time. NoteP may only cancel on multitouch, margins, focus loss or resize, throttle MOVE, and send HOLD (first at 500 ms, then every 350 ms). Tap, wheel, page, grab and drag are decided in `touch.h` on the Mac.
+- **Rule:** NoteP sends only raw actions (DOWN, MOVE, UP, CANCEL, HOLD) in native pixels with elapsed time. NoteP may cancel on multitouch, margins, focus loss, resize, a clock going backwards or a gesture over 60 s, throttle MOVE, and send HOLD (first at 500 ms, then every 350 ms). Tap, wheel, page, grab and drag are decided in `touch.h` on the Mac.
 
 ### AD-2 — One helper per connection, reporting by stdout and exit code [ADOPTED]
 
@@ -75,7 +75,7 @@ Decision rules live in the tested units. `Output` and `Refresh` also perform the
 
 - **Binds:** `host.m`, `Wire.java`, `Main.java`
 - **Prevents:** Android 6 accessory reads stalling or merging messages.
-- **Rule:** Each bulk write is at most 16383 bytes and never a multiple of 512 bytes. Mac→NoteP, a lone 10-byte transfer is always a challenge, even mid-frame, so no other Mac message may be exactly 10 bytes. The receiver reassembles by message length, caps a frame at 1 MiB and never calls FIONREAD.
+- **Rule:** Mac→NoteP, each USB write is at most 16383 bytes, never a multiple of 512, and exactly 10 bytes only for a challenge (`fragmentLength`); NoteP treats any 10-byte transfer as a challenge, even mid-frame. NoteP reassembles by message length, caps a frame at 1 MiB and never calls FIONREAD. NoteP→Mac, each reply is one complete message in one write; the Mac parses one message per read.
 
 ### AD-6 — Coordinates are native pixels on the wire [ADOPTED]
 
@@ -87,7 +87,7 @@ Decision rules live in the tested units. `Output` and `Refresh` also perform the
 
 - **Binds:** CAP-1, CAP-3, CAP-4; `desktop.m`, `host.m`, `app.m`, `daily.h`
 - **Prevents:** a tablet touch clicking or paging the main screen, or an unconfirmed device controlling the desktop.
-- **Rule:** At touch-down the hit window must lie on the virtual display and becomes the target. While a gesture is active, the start point must stay on the virtual display and a held button's target must stay focused, or the gesture is cancelled. Each synthetic event is posted only at a point on the virtual display; otherwise it is dropped, except a mouse-up, which goes to the target's process. The supervisor may send one mouse-up after a helper exits. Across the AOA switch the re-enumerated device must keep the same bus, port path and serial digest (`sameUSB`). Only `app.m` writes `TrustedNoteP` (lowercase hex SHA-256 of the USB serial), after a matching `VERIFIED`. `video daily` for an untrusted device prints `PAIR` and exits; the CLI falls back to view-only.
+- **Rule:** At touch-down the hit window must lie on the virtual display and becomes the target. While a gesture is active, the start point must stay on the virtual display and a held button's target must stay focused, or the gesture is cancelled. Mouse and scroll events are posted only at a point on the virtual display; otherwise they are dropped, except a mouse-up, which goes to the target's process. Page Up/Down go to the target's process only after both gesture endpoints hit the target and the end point is on the virtual display. The supervisor may send one mouse-up after a helper exits. Across the AOA switch the re-enumerated device must keep the same bus, port path and serial digest (`sameUSB`). Only `app.m` writes `TrustedNoteP` (lowercase hex SHA-256 of the USB serial), after a matching `VERIFIED`. `video daily` for an untrusted device prints `PAIR` and exits; the CLI falls back to view-only.
 
 ### AD-8 — Daily path needs no ADB, Wi-Fi or root [ADOPTED]
 
@@ -129,13 +129,11 @@ Decision rules live in the tested units. `Output` and `Refresh` also perform the
 
 | Concern | Convention |
 | --- | --- |
-| Byte order and framing | Big-endian 32-bit integers; header `0x5a`, type, 4-byte length |
-| Message types | 0 keep-alive, 1 SIZE, 2 CONFIG, 3 FRAME, 11 HELLO, 12 ACK, 13 challenge, 14 touch, 15 alive, 16 pointer, 32 STOP |
+| Byte order and framing | Big-endian 32-bit integers; header `0x5a`, type, 4-byte length; message types and FRAME flags are defined in `poc/video/README.md` |
 | Failure codes | `daily.h` `Failure` enum; one code per user-actionable cause |
 | Testable rules | New decision logic goes into the tested units listed above, with a case in `tests/run.sh` |
 | User-facing text | Chinese status strings; tablet strings live in `UsbState` or `Main`, Mac strings in `app.m` |
 | Docs | Hardware evidence goes to `poc/video/README.md`; acceptance results to the implementation spec; deferred items to `deferred-work.md` |
-| FRAME flags | bit 0 (1) keyframe, bit 1 (2) large change, bit 2 (4) legacy large change, bit 3 (8) small change |
 | Versions | `Info.plist` and `AndroidManifest.xml` bump on every installed change |
 | Build | JDK at `/opt/homebrew/opt/openjdk@17`, SDK at `~/Library/Android/sdk`; `$OUT=/private/tmp/eink-m1` is wiped on reboot |
 | Install | Quit NoteP, replace `~/Applications/NoteP.app`, relaunch; APK via `adb install -r` with USB debugging on |
